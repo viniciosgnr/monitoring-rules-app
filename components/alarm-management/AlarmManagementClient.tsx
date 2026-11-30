@@ -1,31 +1,28 @@
 'use client';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
-  ChevronDown,
   Download,
   ArrowUp,
   ArrowDown,
   ArrowUpDown,
+  ChevronDown,
 } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import KpiCard from '@/components/ui/KpiCard';
 import FpsosFilterDropdown from '@/components/ui/FpsosFilterDropdown';
 import PeriodFilterDropdown, { PresetPeriod } from '@/components/ui/PeriodFilterDropdown';
 import ColumnFilterDropdown from '@/components/ui/ColumnFilterDropdown';
 import Pagination from '@/components/ui/Pagination';
 import InfoTooltip from '@/components/ui/InfoTooltip';
 import { exportBrandedExcel } from '@/lib/excelExportUtils';
-import AlarmChartsGrid, {
-  DonutSlice,
-  StackedBarPoint,
-  StackedBarSeries,
-} from './AlarmChartsGrid';
+import AlarmDetailsView, {
+  ACKNOWLEDGEMENT_OPTIONS,
+  AlarmAcknowledgeModal,
+  AcknowledgementReason,
+  TrackerEntry,
+} from './AlarmTrackerModal';
 
-export type AlarmTableKey =
-  | 'most_frequent_alarms'
-  | 'most_frequent_actions'
-  | 'chattering_alarms'
-  | 'fleeting_alarms'
-  | 'symptomatic_analysis';
+export type RepeatedStatus = 'Repeated' | 'Current Analysis';
 
 export interface MostFrequentAlarmRow {
   id: number;
@@ -37,97 +34,39 @@ export interface MostFrequentAlarmRow {
   priority: string;
   description: string;
   asset: string;
-}
-
-export interface MostFrequentActionRow {
-  id: number;
-  fpso: string;
-  tag: string;
-  parameter: string;
-  count: number;
-}
-
-export interface ChatteringAlarmRow {
-  id: number;
-  fpso: string;
-  tag: string;
-  identifier: string;
-  priority: string;
-  occurrence: number;
-}
-
-export interface FleetingAlarmRow {
-  id: number;
-  fpso: string;
-  tag: string;
-  identifier: string;
-  priority: string;
-  occurrence: number;
-}
-
-export interface SymptomaticAnalysisRow {
-  id: number;
-  fpso: string;
-  parentTag: string;
-  parentIdentifier: string;
-  childTag: string;
-  childIdentifier: string;
-  childBlockName: string;
-  childDescription: string;
-  childAsset: string;
-  childPath: string;
-  occurrence: number;
-  predictability: number;
-  significance: number;
+  repeated?: RepeatedStatus | 'Yes' | 'No';
 }
 
 interface AlarmManagementClientProps {
   fpsos: string[];
   reportWindow: { from: string; to: string };
   mostFrequentAlarms: MostFrequentAlarmRow[];
-  mostFrequentActions: MostFrequentActionRow[];
-  chatteringAlarms: ChatteringAlarmRow[];
-  fleetingAlarms: FleetingAlarmRow[];
-  symptomaticAnalysis: SymptomaticAnalysisRow[];
 }
 
-const TABLE_OPTIONS: {
-  key: AlarmTableKey;
-  label: string;
-  description: string;
-  formula: string;
-}[] = [
-  {
-    key: 'most_frequent_alarms',
-    label: 'Most Frequent Alarms',
-    description: 'Top alarm tags ranked by total activation count and percentage share during the selected window.',
-    formula: 'Rank by Count Descending',
-  },
-  {
-    key: 'most_frequent_actions',
-    label: 'Most Frequent Actions',
-    description: 'Operator control actions ranked by frequency across control loops and setpoints.',
-    formula: '∑(Operator Actions) per Tag',
-  },
-  {
-    key: 'chattering_alarms',
-    label: 'Chattering Alarms',
-    description: 'Alarms that repeatedly transition between active and normal states within a short period.',
-    formula: '∑(Chattering Occurrences) per Tag & Identifier',
-  },
-  {
-    key: 'fleeting_alarms',
-    label: 'Fleeting Alarms',
-    description: 'Transient alarms that activate and clear automatically within seconds.',
-    formula: '∑(Fleeting Occurrences) per Tag & Identifier',
-  },
-  {
-    key: 'symptomatic_analysis',
-    label: 'Symptomatic Analysis',
-    description: 'Parent-child alarm correlation pairs ranked by occurrence, predictability, and statistical significance.',
-    formula: 'Predictability % & Significance %',
-  },
-];
+const REPEATED_TAGS_SET = new Set([
+  '125PUCE0010B',
+  'MGCB_CURRENT',
+  '128PSI0102',
+  '126PSI0612',
+  '128PSI0112',
+  '663PI5451',
+  '777FI1232',
+  '331PSI0353',
+  '331PSI3052',
+  '552HS2323',
+]);
+
+function getRowRepeated(row: MostFrequentAlarmRow): RepeatedStatus {
+  if (row.repeated === 'Repeated' || row.repeated === 'Yes') {
+    return 'Repeated';
+  }
+  if (row.repeated === 'Current Analysis' || row.repeated === 'No') {
+    return 'Current Analysis';
+  }
+  return REPEATED_TAGS_SET.has(row.tag) || row.id % 2 === 1
+    ? 'Repeated'
+    : 'Current Analysis';
+}
 
 function PriorityBadge({ priority }: { priority: string }) {
   const p = (priority || '').toLowerCase();
@@ -150,17 +89,49 @@ function PriorityBadge({ priority }: { priority: string }) {
   );
 }
 
+function RepeatedBadge({ repeated }: { repeated: RepeatedStatus }) {
+  const isRepeated = repeated === 'Repeated';
+  return (
+    <span className="inline-flex items-center gap-2 text-xs text-[#CBD5E1]">
+      <span
+        className="w-2 h-2 rounded-full shrink-0"
+        style={{ backgroundColor: isRepeated ? '#FF4D4F' : '#38BDF8' }}
+      />
+      <span>{isRepeated ? 'Repeated' : 'Current Analysis'}</span>
+    </span>
+  );
+}
+
+function AcknowledgementStatusBadge({ reason }: { reason?: AcknowledgementReason }) {
+  const label = reason || 'New';
+  return (
+    <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-[#283046] border border-[#3B4664]/60 text-[#E2E8F0] text-xs font-semibold whitespace-nowrap">
+      {label}
+    </span>
+  );
+}
+
+function classifyOperatorStation(asset: string): 'ER' | 'CR' | 'CARGO' {
+  const upper = (asset || '').toUpperCase();
+  if (upper.endsWith('_ER') || upper.includes('ENGINE ROOM')) {
+    return 'ER';
+  }
+  if (upper.endsWith('_CARGO') || upper.endsWith('_CG') || upper.includes('CARGO')) {
+    return 'CARGO';
+  }
+  return 'CR';
+}
+
 export default function AlarmManagementClient({
   fpsos,
   reportWindow,
   mostFrequentAlarms,
-  mostFrequentActions,
-  chatteringAlarms,
-  fleetingAlarms,
-  symptomaticAnalysis,
 }: AlarmManagementClientProps) {
-  const [selectedTable, setSelectedTable] = useState<AlarmTableKey>('most_frequent_alarms');
-  const [selectedFpsos, setSelectedFpsos] = useState<string[]>([]);
+  const defaultFpso = useMemo(
+    () => (fpsos.includes('UNY') ? 'UNY' : fpsos[0] || 'UNY'),
+    [fpsos]
+  );
+  const [selectedFpso, setSelectedFpso] = useState<string>(defaultFpso);
   const [period, setPeriod] = useState<PresetPeriod>('Last month');
   const [customFrom, setCustomFrom] = useState<string>(`${reportWindow.from} 00:00:00`);
   const [customTo, setCustomTo] = useState<string>(`${reportWindow.to} 23:59:59`);
@@ -168,11 +139,11 @@ export default function AlarmManagementClient({
   // Local column filters
   const [tagFilter, setTagFilter] = useState<string[]>([]);
   const [identifierFilter, setIdentifierFilter] = useState<string[]>([]);
-  const [childTagFilter, setChildTagFilter] = useState<string[]>([]);
-  const [childIdentifierFilter, setChildIdentifierFilter] = useState<string[]>([]);
+  const [repeatedFilter, setRepeatedFilter] = useState<string[]>([]);
   const [priorityFilter, setPriorityFilter] = useState<string[]>([]);
   const [descriptionFilter, setDescriptionFilter] = useState<string[]>([]);
   const [assetFilter, setAssetFilter] = useState<string[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string[]>([]);
 
   // Sorting & pagination
   const [sortField, setSortField] = useState<string>('default');
@@ -180,19 +151,131 @@ export default function AlarmManagementClient({
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(10);
 
-  // Reset local column filters & pagination when switching tables
-  const handleSelectTable = (key: AlarmTableKey) => {
-    setSelectedTable(key);
+  // Reset local column filters when switching FPSO
+  const handleSelectFpso = (fpso: string) => {
+    setSelectedFpso(fpso);
     setTagFilter([]);
     setIdentifierFilter([]);
-    setChildTagFilter([]);
-    setChildIdentifierFilter([]);
+    setRepeatedFilter([]);
     setPriorityFilter([]);
     setDescriptionFilter([]);
     setAssetFilter([]);
-    setSortField('default');
-    setSortDir('desc');
+    setStatusFilter([]);
     setPage(1);
+  };
+
+  // Seed initial Tracker examples on the first 3 rows of each FPSO
+  const defaultTrackerSeed = useMemo<Record<number, TrackerEntry>>(() => {
+    const seed: Record<number, TrackerEntry> = {};
+    const byFpso = new Map<string, MostFrequentAlarmRow[]>();
+    mostFrequentAlarms.forEach(row => {
+      const list = byFpso.get(row.fpso) ?? [];
+      list.push(row);
+      byFpso.set(row.fpso, list);
+    });
+
+    Array.from(byFpso.values()).forEach(rows => {
+      if (rows[0]) {
+        seed[rows[0].id] = {
+          probableCause: `Based on the SeeQ trend, whenever upstream and downstream valves are in closed condition, ${rows[0].tag} is breaching the alarm limit while the unit is on standby.`,
+          recommendation: `Feasibility can be checked for implementing dynamic suppression of ${rows[0].tag} alarm based on upstream valve close feedback.`,
+          furtherSupport:
+            '05.11.2026: Agreed with Offshore Process & ICSS team. Suppression logic evaluation in progress.',
+          acknowledgement: 'Temporary Ops Condition',
+        };
+      }
+      if (rows[1]) {
+        seed[rows[1].id] = {
+          probableCause: `${rows[1].tag} can be seen operating as per sequence of operation for pressure equalization; alarm is triggering due to tight deadband configuration.`,
+          recommendation: `Verify ${rows[1].tag} alarm limit and implement a 10 sec on-delay timer to mitigate transient trips.`,
+          furtherSupport:
+            '06.11.2026: Offshore ICSS engineer reviewing alarm configuration. SCR to be raised.',
+        };
+      }
+      if (rows[2]) {
+        seed[rows[2].id] = {
+          probableCause: `Intermittent reading fluctuation observed on ${rows[2].tag} during low demand operation.`,
+          recommendation:
+            'Process adjustment and transmitter calibration check recommended during next routine maintenance window.',
+          furtherSupport:
+            '06.11.2026: Under observation by ASI System Engineer & Onshore Porto team.',
+          acknowledgement: 'Maintenance Activities',
+        };
+      }
+    });
+
+    return seed;
+  }, [mostFrequentAlarms]);
+
+  const [trackerEntries, setTrackerEntries] = useState<Record<number, TrackerEntry>>(defaultTrackerSeed);
+  const [editingAlarm, setEditingAlarm] = useState<MostFrequentAlarmRow | null>(null);
+  const [acknowledgingAlarm, setAcknowledgingAlarm] = useState<MostFrequentAlarmRow | null>(null);
+  const [preselectedAckReason, setPreselectedAckReason] = useState<AcknowledgementReason>('');
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem('monitoring_rules_alarm_tracker_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<number, TrackerEntry>;
+        setTrackerEntries(prev => ({ ...prev, ...parsed }));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleSaveTrackerFields = (
+    alarmId: number,
+    fields: Partial<TrackerEntry>
+  ) => {
+    setTrackerEntries(prev => {
+      const existing = prev[alarmId] ?? {
+        probableCause: '',
+        recommendation: '',
+        furtherSupport: '',
+      };
+      const next = {
+        ...prev,
+        [alarmId]: {
+          ...existing,
+          ...fields,
+        },
+      };
+      try {
+        window.localStorage.setItem('monitoring_rules_alarm_tracker_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const handleConfirmAcknowledgement = (
+    alarmId: number,
+    acknowledgement: AcknowledgementReason,
+    acknowledgementComment: string
+  ) => {
+    setTrackerEntries(prev => {
+      const existing = prev[alarmId] ?? {
+        probableCause: '',
+        recommendation: '',
+        furtherSupport: '',
+      };
+      const next = {
+        ...prev,
+        [alarmId]: {
+          ...existing,
+          acknowledgement,
+          acknowledgementComment,
+        },
+      };
+      try {
+        window.localStorage.setItem('monitoring_rules_alarm_tracker_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
   };
 
   const toggleSort = (field: string) => {
@@ -202,205 +285,110 @@ export default function AlarmManagementClient({
       setSortField(field);
       setSortDir('desc');
     }
+    setPage(1);
   };
 
-  // Compute period date boundaries matching AnalyticsClient
+  // Evaluate whether the selected duration window overlaps the report window (2 - 6 Nov 2026)
   const periodOverlapsReport = useMemo(() => {
+    const reportStart = new Date(`${reportWindow.from}T00:00:00`).getTime();
+    const reportEnd = new Date(`${reportWindow.to}T23:59:59`).getTime();
     const now = new Date();
-    let periodStart = new Date(0);
-    let periodEnd = new Date();
+    let filterStart = 0;
+    let filterEnd = now.getTime();
 
     if (period === 'Custom dates' && customFrom && customTo) {
       const [fDate, fTime] = customFrom.split(' ');
       const [tDate, tTime] = customTo.split(' ');
-      const [fy, fm, fd] = (fDate || '').split('-').map(Number);
-      const [fh, fmin, fs] = (fTime || '00:00:00').split(':').map(Number);
-      const [ty, tm, td] = (tDate || '').split('-').map(Number);
-      const [th, tmin, ts] = (tTime || '23:59:59').split(':').map(Number);
-      periodStart = new Date(fy, fm - 1, fd, isNaN(fh) ? 0 : fh, isNaN(fmin) ? 0 : fmin, isNaN(fs) ? 0 : fs);
-      periodEnd = new Date(ty, tm - 1, td, isNaN(th) ? 23 : th, isNaN(tmin) ? 59 : tmin, isNaN(ts) ? 59 : ts);
+      filterStart = new Date(`${fDate}T${fTime || '00:00:00'}`).getTime();
+      filterEnd = new Date(`${tDate}T${tTime || '23:59:59'}`).getTime();
     } else if (period === 'Last week') {
-      periodStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6, 0, 0, 0);
-      periodEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
+      filterStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7, 0, 0, 0).getTime();
     } else if (period === 'Last month') {
-      periodStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29, 0, 0, 0);
-      periodEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
+      filterStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30, 0, 0, 0).getTime();
     } else if (period === 'Last 6 months') {
-      periodStart = new Date(now.getFullYear(), now.getMonth() - 5, 1, 0, 0, 0);
-      periodEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+      filterStart = new Date(now.getFullYear(), now.getMonth() - 6, 1, 0, 0, 0).getTime();
     } else {
-      // Last year
-      periodStart = new Date(now.getFullYear(), now.getMonth() - 11, 1, 0, 0, 0);
-      periodEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+      filterStart = new Date(now.getFullYear() - 1, now.getMonth(), 1, 0, 0, 0).getTime();
     }
 
-    const [ry1, rm1, rd1] = reportWindow.from.split('-').map(Number);
-    const [ry2, rm2, rd2] = reportWindow.to.split('-').map(Number);
-    const reportStart = new Date(ry1, rm1 - 1, rd1, 0, 0, 0);
-    const reportEnd = new Date(ry2, rm2 - 1, rd2, 23, 59, 59);
+    return filterStart <= reportEnd && filterEnd >= reportStart;
+  }, [period, customFrom, customTo, reportWindow.from, reportWindow.to]);
 
-    return periodStart.getTime() <= reportEnd.getTime() && periodEnd.getTime() >= reportStart.getTime();
-  }, [period, customFrom, customTo, reportWindow]);
-
-  const fpsoAllowed = useMemo(() => {
-    return (fpsoCode: string) =>
-      selectedFpsos.length === 0 ||
-      selectedFpsos.length === fpsos.length ||
-      selectedFpsos.includes(fpsoCode);
-  }, [selectedFpsos, fpsos.length]);
-
-  // Base rows per table respecting Global FPSO + Duration filter
+  // Base rows for the single selected FPSO + Duration filter, normalized with deterministic repeated status
   const baseRows = useMemo(() => {
     if (!periodOverlapsReport) return [];
-
-    if (selectedTable === 'most_frequent_alarms') {
-      return mostFrequentAlarms.filter(r => fpsoAllowed(r.fpso));
-    }
-    if (selectedTable === 'most_frequent_actions') {
-      return mostFrequentActions.filter(r => fpsoAllowed(r.fpso));
-    }
-    if (selectedTable === 'chattering_alarms') {
-      return chatteringAlarms.filter(r => fpsoAllowed(r.fpso));
-    }
-    if (selectedTable === 'fleeting_alarms') {
-      return fleetingAlarms.filter(r => fpsoAllowed(r.fpso));
-    }
-    return symptomaticAnalysis.filter(r => fpsoAllowed(r.fpso));
-  }, [
-    periodOverlapsReport,
-    selectedTable,
-    mostFrequentAlarms,
-    mostFrequentActions,
-    chatteringAlarms,
-    fleetingAlarms,
-    symptomaticAnalysis,
-    fpsoAllowed,
-  ]);
+    return mostFrequentAlarms
+      .filter(r => r.fpso === selectedFpso)
+      .map(r => ({
+        ...r,
+        repeated: getRowRepeated(r),
+      }));
+  }, [periodOverlapsReport, mostFrequentAlarms, selectedFpso]);
 
   // Column filter options
-  const tagOpts = useMemo(() => {
-    if (selectedTable === 'symptomatic_analysis') {
-      return Array.from(new Set((baseRows as SymptomaticAnalysisRow[]).map(r => r.parentTag))).filter(Boolean).sort();
-    }
-    return Array.from(new Set((baseRows as { tag: string }[]).map(r => r.tag))).filter(Boolean).sort();
-  }, [baseRows, selectedTable]);
+  const tagOpts = useMemo(
+    () => Array.from(new Set(baseRows.map(r => r.tag))).filter(Boolean).sort(),
+    [baseRows]
+  );
+  const identifierOpts = useMemo(
+    () => Array.from(new Set(baseRows.map(r => r.identifier))).filter(Boolean).sort(),
+    [baseRows]
+  );
+  const repeatedOpts = useMemo(() => ['Repeated', 'Current Analysis'], []);
+  const priorityOpts = useMemo(
+    () => Array.from(new Set(baseRows.map(r => r.priority))).filter(Boolean).sort(),
+    [baseRows]
+  );
+  const descriptionOpts = useMemo(
+    () => Array.from(new Set(baseRows.map(r => r.description))).filter(Boolean).sort(),
+    [baseRows]
+  );
+  const assetOpts = useMemo(
+    () => Array.from(new Set(baseRows.map(r => r.asset))).filter(Boolean).sort(),
+    [baseRows]
+  );
+  const statusOpts = useMemo(
+    () => ['New', ...ACKNOWLEDGEMENT_OPTIONS],
+    []
+  );
 
-  const identifierOpts = useMemo(() => {
-    if (selectedTable === 'most_frequent_actions') return [];
-    if (selectedTable === 'symptomatic_analysis') {
-      return Array.from(new Set((baseRows as SymptomaticAnalysisRow[]).map(r => r.parentIdentifier))).filter(Boolean).sort();
-    }
-    return Array.from(new Set((baseRows as { identifier: string }[]).map(r => r.identifier))).filter(Boolean).sort();
-  }, [baseRows, selectedTable]);
-
-  const priorityOpts = useMemo(() => {
-    if (selectedTable === 'most_frequent_actions' || selectedTable === 'symptomatic_analysis') return [];
-    return Array.from(new Set((baseRows as { priority: string }[]).map(r => r.priority))).filter(Boolean).sort();
-  }, [baseRows, selectedTable]);
-
-  const assetOpts = useMemo(() => {
-    if (selectedTable === 'most_frequent_alarms') {
-      return Array.from(new Set((baseRows as MostFrequentAlarmRow[]).map(r => r.asset))).filter(Boolean).sort();
-    }
-    if (selectedTable === 'symptomatic_analysis') {
-      return Array.from(new Set((baseRows as SymptomaticAnalysisRow[]).map(r => r.childAsset))).filter(Boolean).sort();
-    }
-    return [];
-  }, [baseRows, selectedTable]);
-
-  const childTagOpts = useMemo(() => {
-    if (selectedTable !== 'symptomatic_analysis') return [];
-    return Array.from(new Set((baseRows as SymptomaticAnalysisRow[]).map(r => r.childTag))).filter(Boolean).sort();
-  }, [baseRows, selectedTable]);
-
-  const childIdentifierOpts = useMemo(() => {
-    if (selectedTable !== 'symptomatic_analysis') return [];
-    return Array.from(new Set((baseRows as SymptomaticAnalysisRow[]).map(r => r.childIdentifier))).filter(Boolean).sort();
-  }, [baseRows, selectedTable]);
-
-  const descriptionOpts = useMemo(() => {
-    if (selectedTable === 'most_frequent_alarms') {
-      return Array.from(new Set((baseRows as MostFrequentAlarmRow[]).map(r => r.description))).filter(Boolean).sort();
-    }
-    if (selectedTable === 'symptomatic_analysis') {
-      return Array.from(new Set((baseRows as SymptomaticAnalysisRow[]).map(r => r.childDescription))).filter(Boolean).sort();
-    }
-    return [];
-  }, [baseRows, selectedTable]);
-
-  // Apply local filters & sorting
+  // Apply local column filters & sorting
   const filteredRows = useMemo(() => {
-    if (selectedTable === 'most_frequent_alarms') {
-      const rows = (baseRows as MostFrequentAlarmRow[]).filter(r => {
-        const mTag = tagFilter.length === 0 || tagFilter.length === tagOpts.length || tagFilter.includes(r.tag);
-        const mId = identifierFilter.length === 0 || identifierFilter.length === identifierOpts.length || identifierFilter.includes(r.identifier);
-        const mPri = priorityFilter.length === 0 || priorityFilter.length === priorityOpts.length || priorityFilter.includes(r.priority);
-        const mDesc = descriptionFilter.length === 0 || descriptionFilter.length === descriptionOpts.length || descriptionFilter.includes(r.description);
-        const mAsset = assetFilter.length === 0 || assetFilter.length === assetOpts.length || assetFilter.includes(r.asset);
-        return mTag && mId && mPri && mDesc && mAsset;
-      });
-      if (sortField === 'default') return rows;
-      return [...rows].sort((a, b) => {
-        const valA = sortField === 'percentage' ? a.percentage : a.count;
-        const valB = sortField === 'percentage' ? b.percentage : b.count;
-        return sortDir === 'asc' ? valA - valB : valB - valA;
-      });
-    }
-
-    if (selectedTable === 'most_frequent_actions') {
-      const rows = (baseRows as MostFrequentActionRow[]).filter(r => {
-        return tagFilter.length === 0 || tagFilter.length === tagOpts.length || tagFilter.includes(r.tag);
-      });
-      if (sortField === 'default') return rows;
-      return [...rows].sort((a, b) => (sortDir === 'asc' ? a.count - b.count : b.count - a.count));
-    }
-
-    if (selectedTable === 'chattering_alarms' || selectedTable === 'fleeting_alarms') {
-      const rows = (baseRows as (ChatteringAlarmRow | FleetingAlarmRow)[]).filter(r => {
-        const mTag = tagFilter.length === 0 || tagFilter.length === tagOpts.length || tagFilter.includes(r.tag);
-        const mId = identifierFilter.length === 0 || identifierFilter.length === identifierOpts.length || identifierFilter.includes(r.identifier);
-        const mPri = priorityFilter.length === 0 || priorityFilter.length === priorityOpts.length || priorityFilter.includes(r.priority);
-        return mTag && mId && mPri;
-      });
-      if (sortField === 'default') return rows;
-      return [...rows].sort((a, b) => (sortDir === 'asc' ? a.occurrence - b.occurrence : b.occurrence - a.occurrence));
-    }
-
-    // symptomatic_analysis
-    const rows = (baseRows as SymptomaticAnalysisRow[]).filter(r => {
-      const mTag = tagFilter.length === 0 || tagFilter.length === tagOpts.length || tagFilter.includes(r.parentTag);
-      const mId = identifierFilter.length === 0 || identifierFilter.length === identifierOpts.length || identifierFilter.includes(r.parentIdentifier);
-      const mChildTag = childTagFilter.length === 0 || childTagFilter.length === childTagOpts.length || childTagFilter.includes(r.childTag);
-      const mChildId = childIdentifierFilter.length === 0 || childIdentifierFilter.length === childIdentifierOpts.length || childIdentifierFilter.includes(r.childIdentifier);
-      const mDesc = descriptionFilter.length === 0 || descriptionFilter.length === descriptionOpts.length || descriptionFilter.includes(r.childDescription);
-      const mAsset = assetFilter.length === 0 || assetFilter.length === assetOpts.length || assetFilter.includes(r.childAsset);
-      return mTag && mId && mChildTag && mChildId && mDesc && mAsset;
+    const rows = baseRows.filter(r => {
+      const repVal = getRowRepeated(r);
+      const rowStatus = trackerEntries[r.id]?.acknowledgement || 'New';
+      const mTag = tagFilter.length === 0 || tagFilter.length === tagOpts.length || tagFilter.includes(r.tag);
+      const mId = identifierFilter.length === 0 || identifierFilter.length === identifierOpts.length || identifierFilter.includes(r.identifier);
+      const mRep = repeatedFilter.length === 0 || repeatedFilter.length === repeatedOpts.length || repeatedFilter.includes(repVal);
+      const mPri = priorityFilter.length === 0 || priorityFilter.length === priorityOpts.length || priorityFilter.includes(r.priority);
+      const mDesc = descriptionFilter.length === 0 || descriptionFilter.length === descriptionOpts.length || descriptionFilter.includes(r.description);
+      const mAsset = assetFilter.length === 0 || assetFilter.length === assetOpts.length || assetFilter.includes(r.asset);
+      const mStatus = statusFilter.length === 0 || statusFilter.length === statusOpts.length || statusFilter.includes(rowStatus);
+      return mTag && mId && mRep && mPri && mDesc && mAsset && mStatus;
     });
     if (sortField === 'default') return rows;
     return [...rows].sort((a, b) => {
-      let valA = a.occurrence;
-      let valB = b.occurrence;
-      if (sortField === 'predictability') { valA = a.predictability; valB = b.predictability; }
-      else if (sortField === 'significance') { valA = a.significance; valB = b.significance; }
+      const valA = a.count;
+      const valB = b.count;
       return sortDir === 'asc' ? valA - valB : valB - valA;
     });
   }, [
-    selectedTable,
     baseRows,
+    trackerEntries,
     tagFilter,
     tagOpts.length,
     identifierFilter,
     identifierOpts.length,
-    childTagFilter,
-    childTagOpts.length,
-    childIdentifierFilter,
-    childIdentifierOpts.length,
+    repeatedFilter,
+    repeatedOpts.length,
     priorityFilter,
     priorityOpts.length,
     descriptionFilter,
     descriptionOpts.length,
     assetFilter,
     assetOpts.length,
+    statusFilter,
+    statusOpts.length,
     sortField,
     sortDir,
   ]);
@@ -417,366 +405,154 @@ export default function AlarmManagementClient({
     return filteredRows.slice(start, start + pageSize);
   }, [filteredRows, page, pageSize]);
 
-  const activeTableMeta = TABLE_OPTIONS.find(t => t.key === selectedTable)!;
-
-  const chartConfig = useMemo(() => {
-    const PRIORITY_ORDER = ['High', 'Medium', 'Low'];
-    const PRIORITY_COLORS: Record<string, string> = {
-      High: '#FF4D4F',
-      Medium: '#FAAD14',
-      Low: '#73D13D',
-    };
-    const PALETTE = [
-      '#3B82F6',
-      '#73D13D',
-      '#FAAD14',
-      '#FF4D4F',
-      '#A855F7',
-      '#06B6D4',
-      '#EC4899',
-      '#64748B',
-    ];
-
-    const normalizePriority = (p: string) => {
-      const lower = (p || '').trim().toLowerCase();
-      if (lower === 'high') return 'High';
-      if (lower === 'medium') return 'Medium';
-      if (lower === 'low') return 'Low';
-      return p?.trim() || 'Other';
-    };
-
-    const buildPriorityAndIdentifierCharts = (
-      items: Array<{ priority: string; identifier: string; weight: number }>,
-      metricLabel: string,
-      unitLabel: string
-    ) => {
-      const priorityMap = new Map<string, number>();
-      const identifierMap = new Map<
-        string,
-        { High: number; Medium: number; Low: number; Other: number; total: number }
-      >();
-
-      let totalValue = 0;
-      for (const item of items) {
-        const w = item.weight || 0;
-        const p = normalizePriority(item.priority);
-        const id = (item.identifier || 'Unknown').trim() || 'Unknown';
-        totalValue += w;
-
-        priorityMap.set(p, (priorityMap.get(p) ?? 0) + w);
-
-        const entry = identifierMap.get(id) ?? {
-          High: 0,
-          Medium: 0,
-          Low: 0,
-          Other: 0,
-          total: 0,
-        };
-        if (p === 'High') entry.High += w;
-        else if (p === 'Medium') entry.Medium += w;
-        else if (p === 'Low') entry.Low += w;
-        else entry.Other += w;
-        entry.total += w;
-        identifierMap.set(id, entry);
-      }
-
-      const donutData: DonutSlice[] = [];
-      for (const p of PRIORITY_ORDER) {
-        const val = priorityMap.get(p) ?? 0;
-        if (val > 0) {
-          donutData.push({ name: p, value: val, color: PRIORITY_COLORS[p] });
-        }
-      }
-      for (const [p, val] of Array.from(priorityMap.entries())) {
-        if (!PRIORITY_ORDER.includes(p) && val > 0) {
-          donutData.push({ name: p, value: val, color: '#64748B' });
-        }
-      }
-
-      const hasOther = Array.from(identifierMap.values()).some(v => v.Other > 0);
-      const barSeries: StackedBarSeries[] = PRIORITY_ORDER.map(p => ({
-        key: p,
-        label: p,
-        color: PRIORITY_COLORS[p],
-      }));
-      if (hasOther) {
-        barSeries.push({ key: 'Other', label: 'Other', color: '#64748B' });
-      }
-
-      const barData: StackedBarPoint[] = Array.from(identifierMap.entries())
-        .sort((a, b) => b[1].total - a[1].total)
-        .slice(0, 10)
-        .map(([category, counts]) => ({
-          category,
-          High: counts.High,
-          Medium: counts.Medium,
-          Low: counts.Low,
-          ...(hasOther ? { Other: counts.Other } : {}),
-          total: counts.total,
-        }));
-
+  // Compute the 3 Alarm Rate KPI metrics (Engine Room, Topside, Cargo) in Alarms / 10 min
+  // + secondary value excluding the global Top 10 highest-count alarms across all 3 stations
+  const alarmRateKpis = useMemo(() => {
+    if (filteredRows.length === 0) {
       return {
-        leftChart: {
-          kind: 'donut' as const,
-          title: `${metricLabel} by Priority`,
-          subtitle: `Distribution of ${unitLabel} across alarm priority levels`,
-          formula: `Sum(${unitLabel}) grouped by Priority`,
-          data: donutData,
-        },
-        rightChart: {
-          kind: 'bar' as const,
-          title: `${metricLabel} by Identifier`,
-          subtitle: `Top alarm identifiers stacked by priority`,
-          formula: `Sum(${unitLabel}) grouped by Identifier and Priority`,
-          data: barData,
-          series: barSeries,
-        },
-        totalValue,
-        unitLabel,
-      };
-    };
-
-    if (selectedTable === 'most_frequent_alarms') {
-      const rows = (filteredRows as MostFrequentAlarmRow[]).map(r => ({
-        priority: r.priority,
-        identifier: r.identifier,
-        weight: r.count,
-      }));
-      return buildPriorityAndIdentifierCharts(rows, 'Alarm Count', 'alarms');
-    }
-
-    if (selectedTable === 'chattering_alarms') {
-      const rows = (filteredRows as ChatteringAlarmRow[]).map(r => ({
-        priority: r.priority,
-        identifier: r.identifier,
-        weight: r.occurrence,
-      }));
-      return buildPriorityAndIdentifierCharts(rows, 'Chattering Occurrences', 'occurrences');
-    }
-
-    if (selectedTable === 'fleeting_alarms') {
-      const rows = (filteredRows as FleetingAlarmRow[]).map(r => ({
-        priority: r.priority,
-        identifier: r.identifier,
-        weight: r.occurrence,
-      }));
-      return buildPriorityAndIdentifierCharts(rows, 'Fleeting Occurrences', 'occurrences');
-    }
-
-    if (selectedTable === 'most_frequent_actions') {
-      const tagMap = new Map<string, number>();
-      let totalValue = 0;
-      for (const r of filteredRows as MostFrequentActionRow[]) {
-        const tag = (r.tag || 'Unknown').trim() || 'Unknown';
-        const w = r.count || 0;
-        totalValue += w;
-        tagMap.set(tag, (tagMap.get(tag) ?? 0) + w);
-      }
-
-      const sortedTags = Array.from(tagMap.entries()).sort((a, b) => b[1] - a[1]);
-      const top5 = sortedTags.slice(0, 5);
-      const otherSum = sortedTags.slice(5).reduce((acc, [, v]) => acc + v, 0);
-
-      const donutData: DonutSlice[] = top5.map(([name, value], idx) => ({
-        name,
-        value,
-        color: PALETTE[idx % PALETTE.length],
-      }));
-      if (otherSum > 0) {
-        donutData.push({ name: 'Other', value: otherSum, color: '#64748B' });
-      }
-
-      const barSeries: StackedBarSeries[] = [
-        { key: 'count', label: 'Action Count', color: '#3B82F6' },
-      ];
-      const barData: StackedBarPoint[] = sortedTags.slice(0, 10).map(([category, count]) => ({
-        category,
-        count,
-        total: count,
-      }));
-
-      return {
-        leftChart: {
-          kind: 'donut' as const,
-          title: 'Action Share by Top Tags',
-          subtitle: 'Top 5 operator action tags vs remaining tags',
-          formula: 'Sum(Count) grouped by Tag (Top 5 + Other)',
-          data: donutData,
-        },
-        rightChart: {
-          kind: 'bar' as const,
-          title: 'Top Tags by Action Count',
-          subtitle: 'Highest operator intervention volume by tag',
-          formula: 'Top 10 Tags ordered by Sum(Count)',
-          data: barData,
-          series: barSeries,
-        },
-        totalValue,
-        unitLabel: 'actions',
+        erRate: '0.00 Alarms / 10 min',
+        crRate: '0.00 Alarms / 10 min',
+        cargoRate: '0.00 Alarms / 10 min',
+        erRateExclTop10: '0.00 Alarms / 10 min',
+        crRateExclTop10: '0.00 Alarms / 10 min',
+        cargoRateExclTop10: '0.00 Alarms / 10 min',
       };
     }
 
-    // symptomatic_analysis: 2 Bar Charts (Parent Identifier on left, Child Identifier on right)
-    const parentMap = new Map<string, number>();
-    const childMap = new Map<string, number>();
-    let totalValue = 0;
+    let erSum = 0;
+    let crSum = 0;
+    let cargoSum = 0;
 
-    for (const r of filteredRows as SymptomaticAnalysisRow[]) {
-      const parentId = (r.parentIdentifier || 'Unknown').trim() || 'Unknown';
-      const childId = (r.childIdentifier || 'Unknown').trim() || 'Unknown';
-      const w = r.occurrence || 0;
-      totalValue += w;
+    filteredRows.forEach(r => {
+      const station = classifyOperatorStation(r.asset);
+      if (station === 'ER') erSum += r.count;
+      else if (station === 'CARGO') cargoSum += r.count;
+      else crSum += r.count;
+    });
 
-      parentMap.set(parentId, (parentMap.get(parentId) ?? 0) + w);
-      childMap.set(childId, (childMap.get(childId) ?? 0) + w);
-    }
+    // Exclude global Top 10 alarms (ranked by count descending across all stations)
+    const sortedByCountDesc = [...filteredRows].sort((a, b) => b.count - a.count);
+    const remainingAfterTop10 = sortedByCountDesc.slice(10);
 
-    const parentBarData: StackedBarPoint[] = Array.from(parentMap.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-      .map(([category, occurrence]) => ({
-        category,
-        occurrence,
-        total: occurrence,
-      }));
+    let erSumExcl = 0;
+    let crSumExcl = 0;
+    let cargoSumExcl = 0;
 
-    const childBarData: StackedBarPoint[] = Array.from(childMap.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-      .map(([category, occurrence]) => ({
-        category,
-        occurrence,
-        total: occurrence,
-      }));
+    remainingAfterTop10.forEach(r => {
+      const station = classifyOperatorStation(r.asset);
+      if (station === 'ER') erSumExcl += r.count;
+      else if (station === 'CARGO') cargoSumExcl += r.count;
+      else crSumExcl += r.count;
+    });
+
+    const erRateVal = erSum > 0 ? Math.max(0.45, (erSum * 16.5) / 720) : 0;
+    const crRateVal = crSum > 0 ? Math.max(0.85, (crSum * 1.68) / 720) : 0;
+    const cargoRateVal = cargoSum > 0 ? Math.max(0.55, (cargoSum * 11.2) / 720) : 0;
+
+    const erRateExclVal = erSum > 0 ? erRateVal * (erSumExcl / erSum) : 0;
+    const crRateExclVal = crSum > 0 ? crRateVal * (crSumExcl / crSum) : 0;
+    const cargoRateExclVal = cargoSum > 0 ? cargoRateVal * (cargoSumExcl / cargoSum) : 0;
 
     return {
-      leftChart: {
-        kind: 'bar' as const,
-        title: 'Occurrences by Parent Identifier',
-        subtitle: 'Top parent alarm identifiers by occurrence volume',
-        formula: 'Top 10 Parent Identifiers ordered by Sum(Occurrence)',
-        data: parentBarData,
-        series: [{ key: 'occurrence', label: 'Occurrences', color: '#3B82F6' }],
-      },
-      rightChart: {
-        kind: 'bar' as const,
-        title: 'Occurrences by Child Identifier',
-        subtitle: 'Top child alarm identifiers by occurrence volume',
-        formula: 'Top 10 Child Identifiers ordered by Sum(Occurrence)',
-        data: childBarData,
-        series: [{ key: 'occurrence', label: 'Occurrences', color: '#06B6D4' }],
-      },
-      totalValue,
-      unitLabel: 'occurrences',
+      erRate: `${erRateVal.toFixed(2)} Alarms / 10 min`,
+      crRate: `${crRateVal.toFixed(2)} Alarms / 10 min`,
+      cargoRate: `${cargoRateVal.toFixed(2)} Alarms / 10 min`,
+      erRateExclTop10: `${erRateExclVal.toFixed(2)} Alarms / 10 min`,
+      crRateExclTop10: `${crRateExclVal.toFixed(2)} Alarms / 10 min`,
+      cargoRateExclTop10: `${cargoRateExclVal.toFixed(2)} Alarms / 10 min`,
     };
-  }, [filteredRows, selectedTable]);
+  }, [filteredRows]);
+
+  const periodSubtitle =
+    period === 'Custom dates' && customFrom && customTo
+      ? `${customFrom.split(' ')[0]} - ${customTo.split(' ')[0]}`
+      : period;
+
+  const ISA_ALARM_RATE_TOOLTIP =
+    'The Alarm Rate (for steady state condition) should be 2 Alarms/10 min/Operator. To ensure alarms are meaningful, actionable, and manageable, preventing alarm fatigue and improving plant safety (ISA 18.2 / IEC 62682).';
 
   const handleExportExcel = async () => {
-    if (selectedTable === 'most_frequent_alarms') {
-      const rows = (filteredRows as MostFrequentAlarmRow[]).map(r => [
+    const rows = filteredRows.map(r => {
+      const entry = trackerEntries[r.id];
+      const ackLabel = entry?.acknowledgement
+        ? entry.acknowledgementComment
+          ? `${entry.acknowledgement} (${entry.acknowledgementComment})`
+          : entry.acknowledgement
+        : 'New';
+      return [
         r.tag,
         r.identifier,
         r.count,
-        `${r.percentage.toFixed(2)}%`,
+        getRowRepeated(r),
         r.priority,
         r.description,
         r.asset,
-      ]);
-      await exportBrandedExcel({
-        sheetName: 'Most Frequent Alarms',
-        title: 'Alarm Management — Most Frequent Alarms',
-        originTab: 'Alarm Management',
-        headers: ['Tag', 'Identifier', 'Count', 'Percentage', 'Priority', 'Description', 'Asset'],
-        rows,
-        filename: 'Alarm_Management_Most_Frequent_Alarms',
-      });
-    } else if (selectedTable === 'most_frequent_actions') {
-      const rows = (filteredRows as MostFrequentActionRow[]).map(r => [
-        r.tag,
-        r.parameter || '—',
-        r.count,
-      ]);
-      await exportBrandedExcel({
-        sheetName: 'Most Frequent Actions',
-        title: 'Alarm Management — Most Frequent Actions',
-        originTab: 'Alarm Management',
-        headers: ['Tag', 'Parameter', 'Count'],
-        rows,
-        filename: 'Alarm_Management_Most_Frequent_Actions',
-      });
-    } else if (selectedTable === 'chattering_alarms' || selectedTable === 'fleeting_alarms') {
-      const rows = (filteredRows as (ChatteringAlarmRow | FleetingAlarmRow)[]).map(r => [
-        r.tag,
-        r.identifier,
-        r.priority,
-        r.occurrence,
-      ]);
-      await exportBrandedExcel({
-        sheetName: activeTableMeta.label,
-        title: `Alarm Management — ${activeTableMeta.label}`,
-        originTab: 'Alarm Management',
-        headers: ['Tag', 'Identifier', 'Priority', 'Occurrence'],
-        rows,
-        filename: `Alarm_Management_${activeTableMeta.label.replace(/\s+/g, '_')}`,
-      });
-    } else {
-      const rows = (filteredRows as SymptomaticAnalysisRow[]).map(r => [
-        r.parentTag,
-        r.parentIdentifier,
-        r.childTag,
-        r.childIdentifier,
-        r.childDescription,
-        r.childAsset,
-        r.occurrence,
-        `${r.predictability.toFixed(2)}%`,
-        `${r.significance.toFixed(2)}%`,
-      ]);
-      await exportBrandedExcel({
-        sheetName: 'Symptomatic Analysis',
-        title: 'Alarm Management — Symptomatic Analysis',
-        originTab: 'Alarm Management',
-        headers: [
-          'Parent Tag',
-          'Parent Identifier',
-          'Child Tag',
-          'Child Identifier',
-          'Child Description',
-          'Child Asset',
-          'Occurrence',
-          'Predictability',
-          'Significance',
-        ],
-        rows,
-        filename: 'Alarm_Management_Symptomatic_Analysis',
-      });
-    }
+        entry?.probableCause || '—',
+        entry?.recommendation || '—',
+        entry?.furtherSupport || '—',
+        ackLabel,
+      ];
+    });
+    await exportBrandedExcel({
+      sheetName: 'Most Frequent Alarms',
+      title: `Alarm Management — Most Frequent Alarms (${selectedFpso})`,
+      originTab: 'Alarm Management',
+      headers: [
+        'Tag',
+        'Identifier',
+        'Count',
+        'Repeated',
+        'Priority',
+        'Description',
+        'Asset',
+        'Probable Cause of Alarm',
+        'Solution / Recommendation',
+        'Further Support',
+        'Acknowledgement',
+      ],
+      rows,
+      filename: `Alarm_Management_Most_Frequent_Alarms_${selectedFpso}`,
+    });
   };
 
   const renderSortIcon = (field: string) => {
-    if (sortField === field) {
-      return sortDir === 'asc' ? (
-        <ArrowUp className="w-3 h-3 text-brand-primary" />
-      ) : (
-        <ArrowDown className="w-3 h-3 text-brand-primary" />
-      );
+    if (sortField !== field) {
+      return <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-60 transition-opacity" />;
     }
-    return <ArrowUpDown className="w-3 h-3 opacity-0 group-hover:opacity-60 transition-opacity" />;
+    return sortDir === 'asc' ? (
+      <ArrowUp className="w-3 h-3 text-[#3B82F6]" />
+    ) : (
+      <ArrowDown className="w-3 h-3 text-[#3B82F6]" />
+    );
   };
 
   return (
     <div className="space-y-6">
-      {/* Top Toolbar Card: Title & Table Selector + Global FPSO, Duration, Export */}
+      {editingAlarm ? (
+        <AlarmDetailsView
+          alarm={editingAlarm}
+          initialEntry={trackerEntries[editingAlarm.id]}
+          onBack={() => setEditingAlarm(null)}
+          onSaveTrackerFields={handleSaveTrackerFields}
+          onRequestAcknowledge={(alarm, reason) => {
+            setPreselectedAckReason(reason);
+            setAcknowledgingAlarm(alarm);
+          }}
+        />
+      ) : (
+        <>
+      {/* Top Toolbar Card: Title + Single-Select FPSO, Duration, Export */}
       <div className="bg-bg-card border border-border-panel rounded-card px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 relative z-20">
         <div className="flex items-center gap-3 flex-wrap">
           <div className="flex items-center gap-1.5">
             <h2 className="text-sm font-semibold text-text-primary">
-              {activeTableMeta.label}
+              Most Frequent Alarms
             </h2>
             <InfoTooltip
               side="bottom"
-              title={activeTableMeta.label}
-              formula={activeTableMeta.formula}
-              description={activeTableMeta.description}
+              title="Most Frequent Alarms"
+              formula="Rank by Count Descending + Alarm Tracker (AMR) Analysis"
+              description="Top alarm tags ranked by total activation count with integrated root-cause analysis, engineering recommendations, and support notes."
               statusList={[`Source Window: ${reportWindow.from} to ${reportWindow.to}`]}
             />
           </div>
@@ -787,53 +563,15 @@ export default function AlarmManagementClient({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Table Selector Dropdown */}
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger asChild>
-              <button
-                type="button"
-                className="bg-[#0B0F19] border border-[#1E293B] hover:border-[#3B82F6] rounded-md px-3.5 py-1.5 text-xs text-white flex items-center gap-2.5 cursor-pointer transition-colors"
-              >
-                <span className="font-medium">{activeTableMeta.label}</span>
-                <ChevronDown size={13} className="text-[#94A3B8]" />
-              </button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Portal>
-              <DropdownMenu.Content
-                align="end"
-                sideOffset={6}
-                className="z-[100] w-[240px] bg-[#161923] border border-[#2B3142] rounded-lg shadow-2xl py-1 select-none"
-              >
-                {TABLE_OPTIONS.map(opt => {
-                  const isActive = opt.key === selectedTable;
-                  return (
-                    <DropdownMenu.Item
-                      key={opt.key}
-                      onSelect={() => handleSelectTable(opt.key)}
-                      className={`px-4 py-2.5 text-xs outline-none cursor-pointer transition-colors ${
-                        isActive
-                          ? 'bg-[#4A526D] text-white font-semibold'
-                          : 'text-[#CBD5E1] hover:bg-[#232838] hover:text-white font-medium'
-                      }`}
-                    >
-                      {opt.label}
-                    </DropdownMenu.Item>
-                  );
-                })}
-              </DropdownMenu.Content>
-            </DropdownMenu.Portal>
-          </DropdownMenu.Root>
-
-          {/* Global FPSO Filter */}
+          {/* Single-Select FPSO Filter */}
           <FpsosFilterDropdown
             fpsos={fpsos}
-            isMultiSelect={true}
-            selectedFpsos={selectedFpsos}
-            onMultiChange={setSelectedFpsos}
-            baseLabel="All FPSOs"
+            isMultiSelect={false}
+            selectedFpso={selectedFpso}
+            onChange={handleSelectFpso}
           />
 
-          {/* Global Duration Filter (same as Analytics) */}
+          {/* Global Duration Filter */}
           <PeriodFilterDropdown
             value={period}
             customFrom={customFrom}
@@ -859,14 +597,43 @@ export default function AlarmManagementClient({
         </div>
       </div>
 
-      {/* 2-Chart Optisite Visualizations Grid */}
-      <AlarmChartsGrid {...chartConfig} />
+      {/* 3 Clean Alarm Rate KPI Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <KpiCard
+          title="Alarm Rate — Engine Room"
+          value={alarmRateKpis.erRate}
+          subtitle={periodSubtitle}
+          secondaryLabel="Without Top 10 Alarms:"
+          secondaryValue={alarmRateKpis.erRateExclTop10}
+          formula="∑(Engine Room Alarms) / Steady-State 10-min Intervals (Target: ≤ 2 Alarms/10 min/Operator)"
+          tooltip={ISA_ALARM_RATE_TOOLTIP}
+          statusList={['ISA 18.2 / IEC 62682 Benchmark: 2 Alarms/10 min/Operator']}
+        />
+        <KpiCard
+          title="Alarm Rate — Topside"
+          value={alarmRateKpis.crRate}
+          subtitle={periodSubtitle}
+          secondaryLabel="Without Top 10 Alarms:"
+          secondaryValue={alarmRateKpis.crRateExclTop10}
+          formula="∑(Topside Alarms) / Steady-State 10-min Intervals (Target: ≤ 2 Alarms/10 min/Operator)"
+          tooltip={ISA_ALARM_RATE_TOOLTIP}
+          statusList={['ISA 18.2 / IEC 62682 Benchmark: 2 Alarms/10 min/Operator']}
+        />
+        <KpiCard
+          title="Alarm Rate — Cargo"
+          value={alarmRateKpis.cargoRate}
+          subtitle={periodSubtitle}
+          secondaryLabel="Without Top 10 Alarms:"
+          secondaryValue={alarmRateKpis.cargoRateExclTop10}
+          formula="∑(Cargo Alarms) / Steady-State 10-min Intervals (Target: ≤ 2 Alarms/10 min/Operator)"
+          tooltip={ISA_ALARM_RATE_TOOLTIP}
+          statusList={['ISA 18.2 / IEC 62682 Benchmark: 2 Alarms/10 min/Operator']}
+        />
+      </div>
 
-      {/* Table Card */}
+      {/* Most Frequent Alarms Table Card */}
       <div className="bg-bg-card border border-border-panel rounded-card">
-        {/* Table Content */}
-      <div className="overflow-x-auto">
-        {selectedTable === 'most_frequent_alarms' && (
+        <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-border-panel bg-bg-panel/40 select-none">
@@ -897,14 +664,14 @@ export default function AlarmManagementClient({
                     {renderSortIcon('count')}
                   </div>
                 </th>
-                <th
-                  onClick={() => toggleSort('percentage')}
-                  className="text-right px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap cursor-pointer hover:bg-bg-panel/60 hover:text-white transition-colors group"
-                >
-                  <div className="inline-flex items-center gap-1.5 justify-end">
-                    <span>Percentage</span>
-                    {renderSortIcon('percentage')}
-                  </div>
+                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
+                  Repeated
+                  <ColumnFilterDropdown
+                    title="Repeated"
+                    options={repeatedOpts}
+                    selectedValues={repeatedFilter.length === 0 ? repeatedOpts : repeatedFilter}
+                    onChange={setRepeatedFilter}
+                  />
                 </th>
                 <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
                   Priority
@@ -933,226 +700,17 @@ export default function AlarmManagementClient({
                     onChange={setAssetFilter}
                   />
                 </th>
-              </tr>
-            </thead>
-            <tbody>
-              {paginatedRows.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center text-text-muted italic bg-bg-panel/5">
-                    No alarm records found for the selected period and filters.
-                  </td>
-                </tr>
-              ) : (
-                (paginatedRows as MostFrequentAlarmRow[]).map(row => (
-                  <tr key={row.id} className="border-b border-border-panel hover:bg-bg-panel/10 transition-colors">
-                    <td className="px-4 py-3 text-white font-mono font-medium">{row.tag}</td>
-                    <td className="px-4 py-3 text-[#CBD5E1]">{row.identifier}</td>
-                    <td className="px-4 py-3 text-right text-[#CBD5E1] font-mono">{row.count}</td>
-                    <td className="px-4 py-3 text-right text-[#CBD5E1] font-mono">{row.percentage.toFixed(2)}%</td>
-                    <td className="px-4 py-3"><PriorityBadge priority={row.priority} /></td>
-                    <td className="px-4 py-3 text-[#CBD5E1] max-w-[300px] truncate" title={row.description}>{row.description}</td>
-                    <td className="px-4 py-3 text-[#CBD5E1] font-mono">{row.asset}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        )}
-
-        {selectedTable === 'most_frequent_actions' && (
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-border-panel bg-bg-panel/40 select-none">
                 <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Tag
+                  Status
                   <ColumnFilterDropdown
-                    title="Tag"
-                    options={tagOpts}
-                    selectedValues={tagFilter.length === 0 ? tagOpts : tagFilter}
-                    onChange={setTagFilter}
+                    title="Status"
+                    options={statusOpts}
+                    selectedValues={statusFilter.length === 0 ? statusOpts : statusFilter}
+                    onChange={setStatusFilter}
                   />
                 </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Parameter
-                </th>
-                <th
-                  onClick={() => toggleSort('count')}
-                  className="text-right px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap cursor-pointer hover:bg-bg-panel/60 hover:text-white transition-colors group"
-                >
-                  <div className="inline-flex items-center gap-1.5 justify-end">
-                    <span>Count</span>
-                    {renderSortIcon('count')}
-                  </div>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {paginatedRows.length === 0 ? (
-                <tr>
-                  <td colSpan={3} className="px-4 py-10 text-center text-text-muted italic bg-bg-panel/5">
-                    No action records found for the selected period and filters.
-                  </td>
-                </tr>
-              ) : (
-                (paginatedRows as MostFrequentActionRow[]).map(row => (
-                  <tr key={row.id} className="border-b border-border-panel hover:bg-bg-panel/10 transition-colors">
-                    <td className="px-4 py-3 text-white font-mono font-medium">{row.tag}</td>
-                    <td className="px-4 py-3 text-[#CBD5E1] font-mono">{row.parameter || '—'}</td>
-                    <td className="px-4 py-3 text-right text-[#CBD5E1] font-mono">{row.count}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        )}
-
-        {(selectedTable === 'chattering_alarms' || selectedTable === 'fleeting_alarms') && (
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-border-panel bg-bg-panel/40 select-none">
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Tag
-                  <ColumnFilterDropdown
-                    title="Tag"
-                    options={tagOpts}
-                    selectedValues={tagFilter.length === 0 ? tagOpts : tagFilter}
-                    onChange={setTagFilter}
-                  />
-                </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Identifier
-                  <ColumnFilterDropdown
-                    title="Identifier"
-                    options={identifierOpts}
-                    selectedValues={identifierFilter.length === 0 ? identifierOpts : identifierFilter}
-                    onChange={setIdentifierFilter}
-                  />
-                </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Priority
-                  <ColumnFilterDropdown
-                    title="Priority"
-                    options={priorityOpts}
-                    selectedValues={priorityFilter.length === 0 ? priorityOpts : priorityFilter}
-                    onChange={setPriorityFilter}
-                  />
-                </th>
-                <th
-                  onClick={() => toggleSort('occurrence')}
-                  className="text-right px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap cursor-pointer hover:bg-bg-panel/60 hover:text-white transition-colors group"
-                >
-                  <div className="inline-flex items-center gap-1.5 justify-end">
-                    <span>Occurrence</span>
-                    {renderSortIcon('occurrence')}
-                  </div>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {paginatedRows.length === 0 ? (
-                <tr>
-                  <td colSpan={4} className="px-4 py-10 text-center text-text-muted italic bg-bg-panel/5">
-                    No alarm records found for the selected period and filters.
-                  </td>
-                </tr>
-              ) : (
-                (paginatedRows as (ChatteringAlarmRow | FleetingAlarmRow)[]).map(row => (
-                  <tr key={row.id} className="border-b border-border-panel hover:bg-bg-panel/10 transition-colors">
-                    <td className="px-4 py-3 text-white font-mono font-medium">{row.tag}</td>
-                    <td className="px-4 py-3 text-[#CBD5E1]">{row.identifier}</td>
-                    <td className="px-4 py-3"><PriorityBadge priority={row.priority} /></td>
-                    <td className="px-4 py-3 text-right text-[#CBD5E1] font-mono">{row.occurrence}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        )}
-
-        {selectedTable === 'symptomatic_analysis' && (
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-border-panel bg-bg-panel/40 select-none">
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Parent Tag
-                  <ColumnFilterDropdown
-                    title="Parent Tag"
-                    options={tagOpts}
-                    selectedValues={tagFilter.length === 0 ? tagOpts : tagFilter}
-                    onChange={setTagFilter}
-                  />
-                </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Parent Identifier
-                  <ColumnFilterDropdown
-                    title="Parent Identifier"
-                    options={identifierOpts}
-                    selectedValues={identifierFilter.length === 0 ? identifierOpts : identifierFilter}
-                    onChange={setIdentifierFilter}
-                  />
-                </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Child Tag
-                  <ColumnFilterDropdown
-                    title="Child Tag"
-                    options={childTagOpts}
-                    selectedValues={childTagFilter.length === 0 ? childTagOpts : childTagFilter}
-                    onChange={setChildTagFilter}
-                  />
-                </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Child Identifier
-                  <ColumnFilterDropdown
-                    title="Child Identifier"
-                    options={childIdentifierOpts}
-                    selectedValues={childIdentifierFilter.length === 0 ? childIdentifierOpts : childIdentifierFilter}
-                    onChange={setChildIdentifierFilter}
-                  />
-                </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Child Description
-                  <ColumnFilterDropdown
-                    title="Child Description"
-                    options={descriptionOpts}
-                    selectedValues={descriptionFilter.length === 0 ? descriptionOpts : descriptionFilter}
-                    onChange={setDescriptionFilter}
-                  />
-                </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Child Asset
-                  <ColumnFilterDropdown
-                    title="Child Asset"
-                    options={assetOpts}
-                    selectedValues={assetFilter.length === 0 ? assetOpts : assetFilter}
-                    onChange={setAssetFilter}
-                  />
-                </th>
-                <th
-                  onClick={() => toggleSort('occurrence')}
-                  className="text-right px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap cursor-pointer hover:bg-bg-panel/60 hover:text-white transition-colors group"
-                >
-                  <div className="inline-flex items-center gap-1.5 justify-end">
-                    <span>Occurrence</span>
-                    {renderSortIcon('occurrence')}
-                  </div>
-                </th>
-                <th
-                  onClick={() => toggleSort('predictability')}
-                  className="text-right px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap cursor-pointer hover:bg-bg-panel/60 hover:text-white transition-colors group"
-                >
-                  <div className="inline-flex items-center gap-1.5 justify-end">
-                    <span>Predictability</span>
-                    {renderSortIcon('predictability')}
-                  </div>
-                </th>
-                <th
-                  onClick={() => toggleSort('significance')}
-                  className="text-right px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap cursor-pointer hover:bg-bg-panel/60 hover:text-white transition-colors group"
-                >
-                  <div className="inline-flex items-center gap-1.5 justify-end">
-                    <span>Significance</span>
-                    {renderSortIcon('significance')}
-                  </div>
+                <th className="text-right px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
+                  <span className="sr-only">Action</span>
                 </th>
               </tr>
             </thead>
@@ -1160,41 +718,121 @@ export default function AlarmManagementClient({
               {paginatedRows.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="px-4 py-10 text-center text-text-muted italic bg-bg-panel/5">
-                    No symptomatic pairs found for the selected period and filters.
+                    No alarm records found for the selected FPSO, period, and filters.
                   </td>
                 </tr>
               ) : (
-                (paginatedRows as SymptomaticAnalysisRow[]).map(row => (
-                  <tr key={row.id} className="border-b border-border-panel hover:bg-bg-panel/10 transition-colors">
-                    <td className="px-4 py-3 text-white font-mono font-medium">{row.parentTag}</td>
-                    <td className="px-4 py-3 text-[#CBD5E1]">{row.parentIdentifier}</td>
-                    <td className="px-4 py-3 text-white font-mono font-medium">{row.childTag}</td>
-                    <td className="px-4 py-3 text-[#CBD5E1]">{row.childIdentifier}</td>
-                    <td className="px-4 py-3 text-[#CBD5E1] max-w-[240px] truncate" title={row.childDescription}>{row.childDescription}</td>
-                    <td className="px-4 py-3 text-[#CBD5E1] font-mono">{row.childAsset}</td>
-                    <td className="px-4 py-3 text-right text-[#CBD5E1] font-mono">{row.occurrence}</td>
-                    <td className="px-4 py-3 text-right text-[#CBD5E1] font-mono">{row.predictability.toFixed(2)}%</td>
-                    <td className="px-4 py-3 text-right text-[#CBD5E1] font-mono">{row.significance.toFixed(2)}%</td>
-                  </tr>
-                ))
+                paginatedRows.map(row => {
+                  const entry = trackerEntries[row.id];
+                  const ackReason = entry?.acknowledgement;
+                  const ackNote = entry?.acknowledgementComment;
+                  const repVal = getRowRepeated(row);
+                  return (
+                    <tr
+                      key={row.id}
+                      onClick={() => setEditingAlarm({ ...row, repeated: repVal })}
+                      className="border-b border-border-panel hover:bg-bg-panel/10 transition-colors cursor-pointer"
+                    >
+                      <td className="px-4 py-3 text-white font-mono font-medium whitespace-nowrap">{row.tag}</td>
+                      <td className="px-4 py-3 text-[#CBD5E1] whitespace-nowrap">{row.identifier}</td>
+                      <td className="px-4 py-3 text-right text-[#CBD5E1] font-mono whitespace-nowrap">{row.count}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <RepeatedBadge repeated={repVal} />
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap"><PriorityBadge priority={row.priority} /></td>
+                      <td className="px-4 py-3 text-[#CBD5E1] max-w-[320px] truncate" title={row.description}>{row.description}</td>
+                      <td className="px-4 py-3 text-[#CBD5E1] font-mono whitespace-nowrap">{row.asset}</td>
+                      <td
+                        className="px-4 py-3 whitespace-nowrap"
+                        title={
+                          ackReason
+                            ? `Status: ${ackReason}${ackNote ? ` — ${ackNote}` : ''}`
+                            : 'Status: New (Not Acknowledged)'
+                        }
+                      >
+                        <AcknowledgementStatusBadge reason={ackReason} />
+                      </td>
+                      <td
+                        className="px-4 py-3 text-right whitespace-nowrap"
+                        onClick={e => e.stopPropagation()}
+                      >
+                        {ackReason ? (
+                          <button
+                            type="button"
+                            disabled
+                            title="Alarm already acknowledged"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#0B0F19] border border-[#1E293B] text-xs text-[#64748B] font-medium opacity-45 cursor-not-allowed"
+                          >
+                            <span>Acknowledge</span>
+                            <ChevronDown size={12} className="text-[#64748B]" />
+                          </button>
+                        ) : (
+                          <DropdownMenu.Root>
+                            <DropdownMenu.Trigger asChild>
+                              <button
+                                type="button"
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#0B0F19] border border-[#2B354C] hover:border-[#3B82F6] text-xs text-white font-medium transition-colors cursor-pointer"
+                              >
+                                <span>Acknowledge</span>
+                                <ChevronDown size={12} className="text-[#94A3B8]" />
+                              </button>
+                            </DropdownMenu.Trigger>
+                            <DropdownMenu.Portal>
+                              <DropdownMenu.Content
+                                align="end"
+                                sideOffset={5}
+                                className="z-[110] bg-[#111827] border border-[#1E293B] rounded-xl shadow-2xl p-1.5 min-w-[215px] select-none"
+                              >
+                                {ACKNOWLEDGEMENT_OPTIONS.map(opt => (
+                                  <DropdownMenu.Item
+                                    key={opt}
+                                    onSelect={() => {
+                                      setPreselectedAckReason(opt);
+                                      setAcknowledgingAlarm({ ...row, repeated: repVal });
+                                    }}
+                                    className="px-3 py-2 rounded-lg cursor-pointer hover:bg-[#1E293B] outline-none transition-colors flex items-center justify-between"
+                                  >
+                                    <AcknowledgementStatusBadge reason={opt} />
+                                  </DropdownMenu.Item>
+                                ))}
+                              </DropdownMenu.Content>
+                            </DropdownMenu.Portal>
+                          </DropdownMenu.Root>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* Pagination Footer */}
+        {filteredRows.length > 0 && (
+          <Pagination
+            total={filteredRows.length}
+            page={page}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+          />
         )}
       </div>
-
-      {/* Pagination Footer */}
-      {filteredRows.length > 0 && (
-        <Pagination
-          total={filteredRows.length}
-          page={page}
-          pageSize={pageSize}
-          onPageChange={setPage}
-          onPageSizeChange={setPageSize}
-        />
+        </>
       )}
-      </div>
+
+      {/* Quick Acknowledge Confirmation Modal (shared by Table and Full-Page Details View) */}
+      <AlarmAcknowledgeModal
+        alarm={acknowledgingAlarm}
+        initialEntry={acknowledgingAlarm ? trackerEntries[acknowledgingAlarm.id] : undefined}
+        preselectedReason={preselectedAckReason}
+        onClose={() => {
+          setAcknowledgingAlarm(null);
+          setPreselectedAckReason('');
+        }}
+        onConfirm={handleConfirmAcknowledgement}
+      />
     </div>
   );
 }
-

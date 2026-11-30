@@ -6,6 +6,8 @@ interface KpiCardProps {
   title: string;
   value: string | number;
   subtitle?: string;
+  secondaryLabel?: string;
+  secondaryValue?: string | number;
   tooltip?: string;
   formula?: string;
   statusList?: string[];
@@ -15,6 +17,8 @@ export default function KpiCard({
   title,
   value,
   subtitle,
+  secondaryLabel,
+  secondaryValue,
   tooltip,
   formula,
   statusList,
@@ -36,7 +40,15 @@ export default function KpiCard({
         </div>
         {subtitle && <p className="text-xs text-[#64748B] mt-1">{subtitle}</p>}
       </div>
-      <p className="text-2xl font-medium text-white mt-3">{value}</p>
+      <div className="mt-3">
+        <p className="text-2xl font-medium text-white">{value}</p>
+        {secondaryValue !== undefined && (
+          <p className="text-xs text-[#94A3B8] mt-1.5 flex items-center gap-1.5">
+            <span>{secondaryLabel || 'Excl. Top 10 Alarms:'}</span>
+            <span className="font-medium text-white">{secondaryValue}</span>
+          </p>
+        )}
+      </div>
     </div>
   );
 }
