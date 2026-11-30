@@ -137,14 +137,14 @@ function CategoryFilterDropdown({
 }
 
 export default function AuditHistoryTable({ rows }: { rows: AuditEntry[] }) {
-  const [page, setPage]                         = useState(1);
-  const [pageSize, setPageSize]                 = useState(5);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(5);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
-  const [selectedFilters, setSelectedFilters]   = useState<Record<string, string[]>>({});
-  const [sortField, setSortField]               = useState<string | null>(null);
-  const [sortDirection, setSortDirection]       = useState<'asc' | 'desc'>('desc');
-  const [showExportModal, setShowExportModal]   = useState(false);
-  const [period, setPeriod]                     = useState('All Time');
+  const [selectedFilters, setSelectedFilters] = useState<Record<string, string[]>>({});
+  const [sortField, setSortField] = useState<string | null>(null);
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [period, setPeriod] = useState('All Time');
 
   function handleSort(field: string) {
     if (sortField === field) {

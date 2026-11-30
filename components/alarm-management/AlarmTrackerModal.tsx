@@ -36,6 +36,11 @@ export interface TrackerEntry {
 interface AlarmDetailsViewProps {
   alarm: MostFrequentAlarmRow;
   initialEntry?: TrackerEntry;
+  trackerHistory: Array<{
+    alarm: MostFrequentAlarmRow;
+    entry?: TrackerEntry;
+  }>;
+  onSelectHistoryAlarm: (alarm: MostFrequentAlarmRow) => void;
   onBack: () => void;
   onSaveTrackerFields: (
     alarmId: number,
@@ -384,6 +389,8 @@ function formatDateTimeSecond(ms: number): string {
 export default function AlarmDetailsView({
   alarm,
   initialEntry,
+  trackerHistory,
+  onSelectHistoryAlarm,
   onBack,
   onSaveTrackerFields,
   onRequestAcknowledge,
@@ -474,6 +481,7 @@ export default function AlarmDetailsView({
   const currentStatusLabel = initialEntry?.acknowledgement || 'New';
   const currentComment = initialEntry?.acknowledgementComment || '—';
   const generatedEventRef = initialEntry?.eventRef || `${alarm.fpso}26-EVT-${alarm.id}`;
+  const weekLabel = alarm.week || 'Nov-W4';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -500,7 +508,7 @@ export default function AlarmDetailsView({
 
   return (
     <div className="space-y-6">
-      {/* Top Navigation & Header Bar (matching Alert Review full-page details) */}
+      {/* Top Navigation & Header Bar: I (Tag) - II (Identifier) + III (Week) */}
       <div className="flex items-center justify-between gap-4 flex-wrap pb-3 border-b border-[#1E293B]">
         <div className="flex items-center gap-3">
           <button
@@ -515,7 +523,7 @@ export default function AlarmDetailsView({
             />
             <h1 className="text-sm md:text-base font-semibold text-white tracking-tight flex items-center gap-2">
               <span>
-                Alarm Details: {alarm.tag} - {alarm.identifier}
+                Alarm Details: {alarm.tag} - {alarm.identifier} ({weekLabel})
               </span>
             </h1>
           </button>
@@ -534,7 +542,7 @@ export default function AlarmDetailsView({
 
       {/* 2-Column Layout matching Alert Review */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* ── Left Column (cols 1-4): Workflow & Review + Alarm Data + Open Workbench & Create Event ── */}
+        {/* ── Left Column (cols 1-4): Workflow & Review + Tracker History ── */}
         <div className="lg:col-span-4 space-y-6">
           <div className="bg-[#111827] border border-[#1E293B] rounded-2xl p-5 shadow-sm space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[#1E293B]">
@@ -601,6 +609,11 @@ export default function AlarmDetailsView({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[#94A3B8] text-xs">Identifier:</span>
                 <span className="text-[#E2E8F0] text-xs text-right">{alarm.identifier}</span>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#94A3B8] text-xs">Week:</span>
+                <span className="font-mono text-white text-xs">{weekLabel}</span>
               </div>
 
               <div className="flex items-center justify-between gap-2">
@@ -694,9 +707,82 @@ export default function AlarmDetailsView({
               </button>
             </div>
           </div>
+
+          {/* Tracker History Card (Tag + Identifier instances across weeks) */}
+          <div className="bg-[#111827] border border-[#1E293B] rounded-2xl p-5 shadow-sm space-y-3">
+            <div className="flex items-center justify-between pb-2.5 border-b border-[#1E293B]">
+              <h3 className="text-xs font-semibold text-white">Tracker History</h3>
+              <div
+                title={`Weekly tracker history for instance ${alarm.tag} — ${alarm.identifier}`}
+                className="text-[#64748B] hover:text-[#94A3B8] cursor-pointer"
+              >
+                <Info size={14} />
+              </div>
+            </div>
+
+            {trackerHistory.length === 0 ? (
+              <div className="text-xs text-[#64748B] italic py-2">
+                No previous tracker records for {alarm.tag} ({alarm.identifier}).
+              </div>
+            ) : (
+              <div className="divide-y divide-[#1E293B]/70">
+                {trackerHistory.map(({ alarm: histAlarm, entry: histEntry }) => {
+                  const isCurrentWeek = histAlarm.id === alarm.id;
+                  const isRep =
+                    histAlarm.repeated === 'Repeated' || histAlarm.repeated === 'Yes';
+                  const statusText = histEntry?.acknowledgement || 'New';
+
+                  return (
+                    <div
+                      key={histAlarm.id}
+                      onClick={() => onSelectHistoryAlarm(histAlarm)}
+                      className={`py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 rounded-lg px-2 -mx-2 transition-colors cursor-pointer ${
+                        isCurrentWeek
+                          ? 'bg-[#1E293B]/50'
+                          : 'hover:bg-[#1E293B]/30'
+                      }`}
+                    >
+                      {/* Left: Tag + Identifier + Repeated dot */}
+                      <div className="space-y-1 min-w-0">
+                        <div className="font-mono text-xs font-bold text-white truncate">
+                          {histAlarm.tag}
+                        </div>
+                        <div className="text-xs text-[#CBD5E1] truncate">
+                          {histAlarm.identifier}
+                        </div>
+                        <div className="inline-flex items-center gap-1.5 text-[11px] text-[#E2E8F0]">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{
+                              backgroundColor: isRep ? '#FF4D4F' : '#38BDF8',
+                            }}
+                          />
+                          <span>{isRep ? 'Repeated' : 'Current Analysis'}</span>
+                        </div>
+                      </div>
+
+                      {/* Right: Week label + Status badge */}
+                      <div className="flex flex-col items-end gap-1.5 shrink-0">
+                        <span
+                          className={`font-mono text-xs font-medium ${
+                            isCurrentWeek ? 'text-[#38BDF8]' : 'text-[#94A3B8]'
+                          }`}
+                        >
+                          {histAlarm.week || 'Nov-W4'}
+                        </span>
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-[#283046] border border-[#3B4664]/60 text-[#E2E8F0] text-[11px] font-semibold whitespace-nowrap">
+                          {statusText}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
-        {/* ── Right Column (cols 5-12): Probable Cause, Solution/Recommendation, Further Support ── */}
+        {/* ── Right Column (cols 5-12): Probable Cause, Solution/Recommendation, Further Support + Alert Timeseries ── */}
         <div className="lg:col-span-8 space-y-6">
           <div className="bg-[#111827] border border-[#1E293B] rounded-2xl p-6 shadow-sm">
             <div className="pb-3 mb-5 border-b border-[#1E293B] flex items-center justify-between">

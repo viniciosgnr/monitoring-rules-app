@@ -6,11 +6,11 @@ import {
   ArrowDown,
   ArrowUpDown,
   ChevronDown,
+  Calendar,
 } from 'lucide-react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import KpiCard from '@/components/ui/KpiCard';
 import FpsosFilterDropdown from '@/components/ui/FpsosFilterDropdown';
-import PeriodFilterDropdown, { PresetPeriod } from '@/components/ui/PeriodFilterDropdown';
 import ColumnFilterDropdown from '@/components/ui/ColumnFilterDropdown';
 import Pagination from '@/components/ui/Pagination';
 import InfoTooltip from '@/components/ui/InfoTooltip';
@@ -27,6 +27,7 @@ export type RepeatedStatus = 'Repeated' | 'Current Analysis';
 export interface MostFrequentAlarmRow {
   id: number;
   fpso: string;
+  week?: string;
   tag: string;
   identifier: string;
   count: number;
@@ -39,9 +40,12 @@ export interface MostFrequentAlarmRow {
 
 interface AlarmManagementClientProps {
   fpsos: string[];
+  weeks?: string[];
   reportWindow: { from: string; to: string };
   mostFrequentAlarms: MostFrequentAlarmRow[];
 }
+
+const DEFAULT_WEEKS = ['Nov-W4', 'Nov-W3', 'Nov-W2', 'Nov-W1', 'Aug-W1', 'Apr-W2'];
 
 const REPEATED_TAGS_SET = new Set([
   '125PUCE0010B',
@@ -124,6 +128,7 @@ function classifyOperatorStation(asset: string): 'ER' | 'CR' | 'CARGO' {
 
 export default function AlarmManagementClient({
   fpsos,
+  weeks = DEFAULT_WEEKS,
   reportWindow,
   mostFrequentAlarms,
 }: AlarmManagementClientProps) {
@@ -131,10 +136,13 @@ export default function AlarmManagementClient({
     () => (fpsos.includes('UNY') ? 'UNY' : fpsos[0] || 'UNY'),
     [fpsos]
   );
+  const availableWeeks = useMemo(
+    () => (weeks && weeks.length > 0 ? weeks : DEFAULT_WEEKS),
+    [weeks]
+  );
+
   const [selectedFpso, setSelectedFpso] = useState<string>(defaultFpso);
-  const [period, setPeriod] = useState<PresetPeriod>('Last month');
-  const [customFrom, setCustomFrom] = useState<string>(`${reportWindow.from} 00:00:00`);
-  const [customTo, setCustomTo] = useState<string>(`${reportWindow.to} 23:59:59`);
+  const [selectedWeek, setSelectedWeek] = useState<string>(availableWeeks[0] || 'Nov-W4');
 
   // Local column filters
   const [tagFilter, setTagFilter] = useState<string[]>([]);
@@ -164,48 +172,122 @@ export default function AlarmManagementClient({
     setPage(1);
   };
 
-  // Seed initial Tracker examples on the first 3 rows of each FPSO
+  // Ensure every (FPSO + Tag + Identifier) instance has records across all weekly buckets (even during HMR before server reload)
+  const normalizedAlarms = useMemo<MostFrequentAlarmRow[]>(() => {
+    const hasMultipleWeeks = new Set(mostFrequentAlarms.map(r => r.week || 'Nov-W4')).size > 1;
+    if (hasMultipleWeeks) {
+      return mostFrequentAlarms.map(r => ({
+        ...r,
+        week: r.week || 'Nov-W4',
+        repeated: getRowRepeated(r),
+      }));
+    }
+
+    const weekMultipliers: Record<string, number> = {
+      'Nov-W4': 1.0,
+      'Nov-W3': 0.92,
+      'Nov-W2': 0.86,
+      'Nov-W1': 0.95,
+      'Aug-W1': 0.89,
+      'Apr-W2': 0.81,
+    };
+
+    const expanded: MostFrequentAlarmRow[] = [];
+    let nextId = 1;
+    availableWeeks.forEach((wk, wkIdx) => {
+      const factor = weekMultipliers[wk] ?? 1.0;
+      mostFrequentAlarms.forEach((item, itemIdx) => {
+        const isRep =
+          wkIdx === 0
+            ? getRowRepeated(item) === 'Repeated'
+            : (itemIdx + wkIdx) % 2 === 0;
+        expanded.push({
+          ...item,
+          id: nextId++,
+          week: wk,
+          count: wkIdx === 0 ? item.count : Math.max(5, Math.round(item.count * factor)),
+          percentage: Number((item.percentage * factor).toFixed(2)),
+          repeated: isRep ? 'Repeated' : 'Current Analysis',
+        });
+      });
+    });
+    return expanded;
+  }, [mostFrequentAlarms, availableWeeks]);
+
+  // Seed distinct weekly Tracker examples (Probable Cause, Solution/Recommendation, Further Support)
+  // for each week in Tracker History so clicking each week displays its own historical analysis
   const defaultTrackerSeed = useMemo<Record<number, TrackerEntry>>(() => {
     const seed: Record<number, TrackerEntry> = {};
-    const byFpso = new Map<string, MostFrequentAlarmRow[]>();
-    mostFrequentAlarms.forEach(row => {
-      const list = byFpso.get(row.fpso) ?? [];
-      list.push(row);
-      byFpso.set(row.fpso, list);
-    });
 
-    Array.from(byFpso.values()).forEach(rows => {
-      if (rows[0]) {
-        seed[rows[0].id] = {
-          probableCause: `Based on the SeeQ trend, whenever upstream and downstream valves are in closed condition, ${rows[0].tag} is breaching the alarm limit while the unit is on standby.`,
-          recommendation: `Feasibility can be checked for implementing dynamic suppression of ${rows[0].tag} alarm based on upstream valve close feedback.`,
+    normalizedAlarms.forEach((r, idx) => {
+      const week = r.week || 'Nov-W4';
+
+      if (week === 'Nov-W4') {
+        if (idx % 4 === 0) {
+          seed[r.id] = {
+            probableCause: `Based on the SeeQ trend (${week}), whenever upstream and downstream valves are in closed condition, ${r.tag} (${r.identifier}) is breaching the alarm limit while ${r.description || 'the unit'} is on standby.`,
+            recommendation: `Feasibility can be checked for implementing dynamic suppression of ${r.tag} ${r.identifier} based on upstream valve close feedback.`,
+            furtherSupport:
+              '24.11.2026: Agreed with Offshore Process & ICSS team. Dynamic suppression logic evaluation in progress.',
+            acknowledgement: 'Temporary Ops Condition',
+            acknowledgementComment: 'Unit in standby condition during train switchover.',
+          };
+        } else if (idx % 4 === 1) {
+          seed[r.id] = {
+            probableCause: `${r.tag} (${r.identifier}) triggered ${r.count} times in ${week} during pressure equalization sequence; deadband configuration is too narrow for normal transient swings.`,
+            recommendation: `Verify ${r.tag} alarm limit and implement a 10 sec on-delay timer to mitigate transient trips.`,
+            furtherSupport:
+              '25.11.2026: Offshore ICSS engineer reviewing alarm configuration. SCR-412 to be raised.',
+            acknowledgement: '',
+          };
+        } else if (idx % 4 === 2) {
+          seed[r.id] = {
+            probableCause: `Intermittent reading fluctuation observed on ${r.tag} (${r.identifier}) during routine maintenance testing on ${r.asset}.`,
+            recommendation:
+              'Process adjustment and transmitter calibration check recommended during current maintenance window.',
+            furtherSupport:
+              '26.11.2026: Under observation by ASI System Engineer & Onshore Porto team (WO #88412).',
+            acknowledgement: 'Maintenance Activities',
+            acknowledgementComment: 'Scheduled PM calibration and loop check on transmitter.',
+          };
+        }
+      } else if (week === 'Aug-W1') {
+        seed[r.id] = {
+          probableCause: `[${week} Analysis] ${r.tag} (${r.identifier}) exhibited cyclic spikes (${r.count} occurrences) correlated with load variations on ${r.description || r.asset}.`,
+          recommendation: `[${week} Recommendation] Evaluate control loop tuning parameters and check impulse line for partial plugging on ${r.tag}.`,
           furtherSupport:
-            '05.11.2026: Agreed with Offshore Process & ICSS team. Suppression logic evaluation in progress.',
+            '06.08.2026: Offshore Instrument team flushed impulse line and verified zero calibration. Alarm frequency reduced.',
+          acknowledgement:
+            idx % 2 === 0 ? 'Temporary Ops Condition' : 'Maintenance Activities',
+          acknowledgementComment: `Historical review completed during ${week} bad actors meeting.`,
+        };
+      } else if (week === 'Apr-W2') {
+        seed[r.id] = {
+          probableCause: `[${week} Initial Analysis] First recurring bad actor detection for ${r.tag} (${r.identifier}) with ${r.count} activations during startup stabilization on ${r.asset}.`,
+          recommendation: `[${week} Recommendation] Monitor baseline operating envelope after startup and review static alarm threshold with Process Engineering.`,
+          furtherSupport:
+            '14.04.2026: Discussed in weekly BTC/Quest surveillance review. Assigned to Offshore Process Engineer for observation.',
           acknowledgement: 'Temporary Ops Condition',
+          acknowledgementComment: `Startup stabilization phase (${week}).`,
         };
-      }
-      if (rows[1]) {
-        seed[rows[1].id] = {
-          probableCause: `${rows[1].tag} can be seen operating as per sequence of operation for pressure equalization; alarm is triggering due to tight deadband configuration.`,
-          recommendation: `Verify ${rows[1].tag} alarm limit and implement a 10 sec on-delay timer to mitigate transient trips.`,
-          furtherSupport:
-            '06.11.2026: Offshore ICSS engineer reviewing alarm configuration. SCR to be raised.',
-        };
-      }
-      if (rows[2]) {
-        seed[rows[2].id] = {
-          probableCause: `Intermittent reading fluctuation observed on ${rows[2].tag} during low demand operation.`,
-          recommendation:
-            'Process adjustment and transmitter calibration check recommended during next routine maintenance window.',
-          furtherSupport:
-            '06.11.2026: Under observation by ASI System Engineer & Onshore Porto team.',
-          acknowledgement: 'Maintenance Activities',
+      } else {
+        // Nov-W3, Nov-W2, Nov-W1
+        seed[r.id] = {
+          probableCause: `[${week} Analysis] ${r.tag} (${r.identifier}) recorded ${r.count} activations (${r.percentage.toFixed(2)}% share) on ${r.asset} due to process oscillation near threshold.`,
+          recommendation: `[${week} Recommendation] Review hysteresis and on-delay timer settings for ${r.tag} with ICSS & Process team.`,
+          furtherSupport: `${week} Review: Action logged in Alarm Modification Register (AMR) for follow-up with offshore focal point.`,
+          acknowledgement:
+            idx % 3 === 0
+              ? 'Maintenance Activities'
+              : idx % 3 === 1
+              ? 'Temporary Ops Condition'
+              : '',
         };
       }
     });
 
     return seed;
-  }, [mostFrequentAlarms]);
+  }, [normalizedAlarms]);
 
   const [trackerEntries, setTrackerEntries] = useState<Record<number, TrackerEntry>>(defaultTrackerSeed);
   const [editingAlarm, setEditingAlarm] = useState<MostFrequentAlarmRow | null>(null);
@@ -213,8 +295,12 @@ export default function AlarmManagementClient({
   const [preselectedAckReason, setPreselectedAckReason] = useState<AcknowledgementReason>('');
 
   useEffect(() => {
+    setTrackerEntries(prev => ({ ...defaultTrackerSeed, ...prev }));
+  }, [defaultTrackerSeed]);
+
+  useEffect(() => {
     try {
-      const raw = window.localStorage.getItem('monitoring_rules_alarm_tracker_v1');
+      const raw = window.localStorage.getItem('monitoring_rules_alarm_tracker_v2');
       if (raw) {
         const parsed = JSON.parse(raw) as Record<number, TrackerEntry>;
         setTrackerEntries(prev => ({ ...prev, ...parsed }));
@@ -242,7 +328,7 @@ export default function AlarmManagementClient({
         },
       };
       try {
-        window.localStorage.setItem('monitoring_rules_alarm_tracker_v1', JSON.stringify(next));
+        window.localStorage.setItem('monitoring_rules_alarm_tracker_v2', JSON.stringify(next));
       } catch {
         // ignore storage errors
       }
@@ -270,7 +356,7 @@ export default function AlarmManagementClient({
         },
       };
       try {
-        window.localStorage.setItem('monitoring_rules_alarm_tracker_v1', JSON.stringify(next));
+        window.localStorage.setItem('monitoring_rules_alarm_tracker_v2', JSON.stringify(next));
       } catch {
         // ignore storage errors
       }
@@ -288,42 +374,40 @@ export default function AlarmManagementClient({
     setPage(1);
   };
 
-  // Evaluate whether the selected duration window overlaps the report window (2 - 6 Nov 2026)
-  const periodOverlapsReport = useMemo(() => {
-    const reportStart = new Date(`${reportWindow.from}T00:00:00`).getTime();
-    const reportEnd = new Date(`${reportWindow.to}T23:59:59`).getTime();
-    const now = new Date();
-    let filterStart = 0;
-    let filterEnd = now.getTime();
-
-    if (period === 'Custom dates' && customFrom && customTo) {
-      const [fDate, fTime] = customFrom.split(' ');
-      const [tDate, tTime] = customTo.split(' ');
-      filterStart = new Date(`${fDate}T${fTime || '00:00:00'}`).getTime();
-      filterEnd = new Date(`${tDate}T${tTime || '23:59:59'}`).getTime();
-    } else if (period === 'Last week') {
-      filterStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7, 0, 0, 0).getTime();
-    } else if (period === 'Last month') {
-      filterStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 30, 0, 0, 0).getTime();
-    } else if (period === 'Last 6 months') {
-      filterStart = new Date(now.getFullYear(), now.getMonth() - 6, 1, 0, 0, 0).getTime();
-    } else {
-      filterStart = new Date(now.getFullYear() - 1, now.getMonth(), 1, 0, 0, 0).getTime();
-    }
-
-    return filterStart <= reportEnd && filterEnd >= reportStart;
-  }, [period, customFrom, customTo, reportWindow.from, reportWindow.to]);
-
-  // Base rows for the single selected FPSO + Duration filter, normalized with deterministic repeated status
+  // Base rows for the single selected FPSO + selected Weekly Report bucket
   const baseRows = useMemo(() => {
-    if (!periodOverlapsReport) return [];
-    return mostFrequentAlarms
-      .filter(r => r.fpso === selectedFpso)
+    return normalizedAlarms
+      .filter(r => r.fpso === selectedFpso && (r.week || 'Nov-W4') === selectedWeek)
       .map(r => ({
         ...r,
+        week: r.week || selectedWeek,
         repeated: getRowRepeated(r),
       }));
-  }, [periodOverlapsReport, mostFrequentAlarms, selectedFpso]);
+  }, [normalizedAlarms, selectedFpso, selectedWeek]);
+
+  // Compute Tracker History for the active editingAlarm (all weekly occurrences of the exact same FPSO + Tag + Identifier)
+  const editingAlarmHistory = useMemo(() => {
+    if (!editingAlarm) return [];
+    const matching = normalizedAlarms
+      .filter(
+        r =>
+          r.fpso === editingAlarm.fpso &&
+          r.tag === editingAlarm.tag &&
+          r.identifier === editingAlarm.identifier
+      )
+      .map(r => ({
+        alarm: {
+          ...r,
+          week: r.week || 'Nov-W4',
+          repeated: getRowRepeated(r),
+        },
+        entry: trackerEntries[r.id],
+      }));
+
+    // Keep key historical weeks shown in the Tracker History card (e.g. Nov-W4, Aug-W1, Apr-W2, plus the active week)
+    const featuredWeeks = new Set(['Nov-W4', 'Aug-W1', 'Apr-W2', editingAlarm.week || 'Nov-W4']);
+    return matching.filter(item => featuredWeeks.has(item.alarm.week || 'Nov-W4'));
+  }, [editingAlarm, normalizedAlarms, trackerEntries]);
 
   // Column filter options
   const tagOpts = useMemo(
@@ -463,11 +547,6 @@ export default function AlarmManagementClient({
     };
   }, [filteredRows]);
 
-  const periodSubtitle =
-    period === 'Custom dates' && customFrom && customTo
-      ? `${customFrom.split(' ')[0]} - ${customTo.split(' ')[0]}`
-      : period;
-
   const ISA_ALARM_RATE_TOOLTIP =
     'The Alarm Rate (for steady state condition) should be 2 Alarms/10 min/Operator. To ensure alarms are meaningful, actionable, and manageable, preventing alarm fatigue and improving plant safety (ISA 18.2 / IEC 62682).';
 
@@ -495,7 +574,7 @@ export default function AlarmManagementClient({
     });
     await exportBrandedExcel({
       sheetName: 'Most Frequent Alarms',
-      title: `Alarm Management — Most Frequent Alarms (${selectedFpso})`,
+      title: `Alarm Management — Most Frequent Alarms (${selectedFpso} • ${selectedWeek})`,
       originTab: 'Alarm Management',
       headers: [
         'Tag',
@@ -508,10 +587,10 @@ export default function AlarmManagementClient({
         'Probable Cause of Alarm',
         'Solution / Recommendation',
         'Further Support',
-        'Acknowledgement',
+        'Status',
       ],
       rows,
-      filename: `Alarm_Management_Most_Frequent_Alarms_${selectedFpso}`,
+      filename: `Alarm_Management_Most_Frequent_Alarms_${selectedFpso}_${selectedWeek}`,
     });
   };
 
@@ -532,6 +611,11 @@ export default function AlarmManagementClient({
         <AlarmDetailsView
           alarm={editingAlarm}
           initialEntry={trackerEntries[editingAlarm.id]}
+          trackerHistory={editingAlarmHistory}
+          onSelectHistoryAlarm={histAlarm => {
+            if (histAlarm.week) setSelectedWeek(histAlarm.week);
+            setEditingAlarm(histAlarm);
+          }}
           onBack={() => setEditingAlarm(null)}
           onSaveTrackerFields={handleSaveTrackerFields}
           onRequestAcknowledge={(alarm, reason) => {
@@ -541,284 +625,316 @@ export default function AlarmManagementClient({
         />
       ) : (
         <>
-      {/* Top Toolbar Card: Title + Single-Select FPSO, Duration, Export */}
-      <div className="bg-bg-card border border-border-panel rounded-card px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 relative z-20">
-        <div className="flex items-center gap-3 flex-wrap">
-          <div className="flex items-center gap-1.5">
-            <h2 className="text-sm font-semibold text-text-primary">
-              Most Frequent Alarms
-            </h2>
-            <InfoTooltip
-              side="bottom"
-              title="Most Frequent Alarms"
-              formula="Rank by Count Descending + Alarm Tracker (AMR) Analysis"
-              description="Top alarm tags ranked by total activation count with integrated root-cause analysis, engineering recommendations, and support notes."
-              statusList={[`Source Window: ${reportWindow.from} to ${reportWindow.to}`]}
+          {/* Top Toolbar Card: Title + Single-Select FPSO, Weekly Bucket Selector, Export */}
+          <div className="bg-bg-card border border-border-panel rounded-card px-4 py-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 relative z-20">
+            <div className="flex items-center gap-3 flex-wrap">
+              <div className="flex items-center gap-1.5">
+                <h2 className="text-sm font-semibold text-text-primary">
+                  Most Frequent Alarms
+                </h2>
+                <InfoTooltip
+                  side="bottom"
+                  title="Most Frequent Alarms"
+                  formula="Rank by Count Descending + Alarm Tracker (AMR) Analysis"
+                  description="Top alarm tags ranked by weekly activation count with integrated root-cause analysis, engineering recommendations, and tracker history."
+                  statusList={[`Active Weekly Report: ${selectedWeek}`, `Source Window: ${reportWindow.from} to ${reportWindow.to}`]}
+                />
+              </div>
+
+              <span className="text-[11px] font-mono text-[#94A3B8] bg-[#0B0F19] px-2.5 py-1 rounded-md border border-[#1E293B]">
+                Total: <strong className="text-white">{filteredRows.length}</strong>
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Single-Select FPSO Filter */}
+              <FpsosFilterDropdown
+                fpsos={fpsos}
+                isMultiSelect={false}
+                selectedFpso={selectedFpso}
+                onChange={handleSelectFpso}
+              />
+
+              {/* Weekly Report Bucket Filter (Nov-W1 .. Nov-W4, etc.) */}
+              <DropdownMenu.Root>
+                <DropdownMenu.Trigger asChild>
+                  <button
+                    type="button"
+                    className="flex items-center gap-2 px-3.5 py-1.5 text-xs font-normal rounded-lg bg-[#0e131f] border border-[#232938] text-white hover:border-[#3b82f6] transition-colors cursor-pointer"
+                  >
+                    <Calendar size={13} className="text-[#94A3B8]" />
+                    <span className="font-mono">{selectedWeek}</span>
+                    <ChevronDown size={13} className="text-[#94A3B8]" />
+                  </button>
+                </DropdownMenu.Trigger>
+                <DropdownMenu.Portal>
+                  <DropdownMenu.Content
+                    align="end"
+                    sideOffset={6}
+                    className="z-[100] w-44 bg-[#141824] border border-[#262e42] rounded-xl shadow-2xl p-1.5 select-none"
+                  >
+                    {availableWeeks.map(wk => {
+                      const isActive = wk === selectedWeek;
+                      return (
+                        <DropdownMenu.Item
+                          key={wk}
+                          onSelect={() => {
+                            setSelectedWeek(wk);
+                            setPage(1);
+                          }}
+                          className={`px-3 py-2 rounded-lg text-xs font-mono outline-none cursor-pointer transition-colors flex items-center justify-between ${
+                            isActive
+                              ? 'bg-[#3B82F6]/20 text-[#60A5FA] font-semibold'
+                              : 'text-[#E2E8F0] hover:bg-[#1E2538]'
+                          }`}
+                        >
+                          <span>{wk}</span>
+                        </DropdownMenu.Item>
+                      );
+                    })}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Portal>
+              </DropdownMenu.Root>
+
+              {/* Export to Excel */}
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                disabled={filteredRows.length === 0}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0B0F19] border border-[#1E293B] text-white text-xs hover:border-[#3B82F6] disabled:opacity-40 transition-colors cursor-pointer"
+              >
+                <Download size={13} />
+                <span>Export to Excel</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 3 Clean Alarm Rate KPI Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <KpiCard
+              title="Alarm Rate — Engine Room"
+              value={alarmRateKpis.erRate}
+              subtitle={selectedWeek}
+              formula="∑(Engine Room Alarms) / Steady-State 10-min Intervals (Target: ≤ 2 Alarms/10 min/Operator)"
+              tooltip={ISA_ALARM_RATE_TOOLTIP}
+              statusList={['ISA 18.2 / IEC 62682 Benchmark: 2 Alarms/10 min/Operator']}
+            />
+            <KpiCard
+              title="Alarm Rate — Topside"
+              value={alarmRateKpis.crRate}
+              subtitle={selectedWeek}
+              formula="∑(Topside Alarms) / Steady-State 10-min Intervals (Target: ≤ 2 Alarms/10 min/Operator)"
+              tooltip={ISA_ALARM_RATE_TOOLTIP}
+              statusList={['ISA 18.2 / IEC 62682 Benchmark: 2 Alarms/10 min/Operator']}
+            />
+            <KpiCard
+              title="Alarm Rate — Cargo"
+              value={alarmRateKpis.cargoRate}
+              subtitle={selectedWeek}
+              formula="∑(Cargo Alarms) / Steady-State 10-min Intervals (Target: ≤ 2 Alarms/10 min/Operator)"
+              tooltip={ISA_ALARM_RATE_TOOLTIP}
+              statusList={['ISA 18.2 / IEC 62682 Benchmark: 2 Alarms/10 min/Operator']}
             />
           </div>
 
-          <span className="text-[11px] font-mono text-[#94A3B8] bg-[#0B0F19] px-2.5 py-1 rounded-md border border-[#1E293B]">
-            Total: <strong className="text-white">{filteredRows.length}</strong>
-          </span>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Single-Select FPSO Filter */}
-          <FpsosFilterDropdown
-            fpsos={fpsos}
-            isMultiSelect={false}
-            selectedFpso={selectedFpso}
-            onChange={handleSelectFpso}
-          />
-
-          {/* Global Duration Filter */}
-          <PeriodFilterDropdown
-            value={period}
-            customFrom={customFrom}
-            customTo={customTo}
-            onSelectPreset={p => setPeriod(p)}
-            onApplyCustomDates={(from, to) => {
-              setCustomFrom(from);
-              setCustomTo(to);
-              setPeriod('Custom dates');
-            }}
-          />
-
-          {/* Export to Excel */}
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            disabled={filteredRows.length === 0}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0B0F19] border border-[#1E293B] text-white text-xs hover:border-[#3B82F6] disabled:opacity-40 transition-colors cursor-pointer"
-          >
-            <Download size={13} />
-            <span>Export to Excel</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 3 Clean Alarm Rate KPI Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <KpiCard
-          title="Alarm Rate — Engine Room"
-          value={alarmRateKpis.erRate}
-          subtitle={periodSubtitle}
-          secondaryLabel="Without Top 10 Alarms:"
-          secondaryValue={alarmRateKpis.erRateExclTop10}
-          formula="∑(Engine Room Alarms) / Steady-State 10-min Intervals (Target: ≤ 2 Alarms/10 min/Operator)"
-          tooltip={ISA_ALARM_RATE_TOOLTIP}
-          statusList={['ISA 18.2 / IEC 62682 Benchmark: 2 Alarms/10 min/Operator']}
-        />
-        <KpiCard
-          title="Alarm Rate — Topside"
-          value={alarmRateKpis.crRate}
-          subtitle={periodSubtitle}
-          secondaryLabel="Without Top 10 Alarms:"
-          secondaryValue={alarmRateKpis.crRateExclTop10}
-          formula="∑(Topside Alarms) / Steady-State 10-min Intervals (Target: ≤ 2 Alarms/10 min/Operator)"
-          tooltip={ISA_ALARM_RATE_TOOLTIP}
-          statusList={['ISA 18.2 / IEC 62682 Benchmark: 2 Alarms/10 min/Operator']}
-        />
-        <KpiCard
-          title="Alarm Rate — Cargo"
-          value={alarmRateKpis.cargoRate}
-          subtitle={periodSubtitle}
-          secondaryLabel="Without Top 10 Alarms:"
-          secondaryValue={alarmRateKpis.cargoRateExclTop10}
-          formula="∑(Cargo Alarms) / Steady-State 10-min Intervals (Target: ≤ 2 Alarms/10 min/Operator)"
-          tooltip={ISA_ALARM_RATE_TOOLTIP}
-          statusList={['ISA 18.2 / IEC 62682 Benchmark: 2 Alarms/10 min/Operator']}
-        />
-      </div>
-
-      {/* Most Frequent Alarms Table Card */}
-      <div className="bg-bg-card border border-border-panel rounded-card">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead>
-              <tr className="border-b border-border-panel bg-bg-panel/40 select-none">
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Tag
-                  <ColumnFilterDropdown
-                    title="Tag"
-                    options={tagOpts}
-                    selectedValues={tagFilter.length === 0 ? tagOpts : tagFilter}
-                    onChange={setTagFilter}
-                  />
-                </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Identifier
-                  <ColumnFilterDropdown
-                    title="Identifier"
-                    options={identifierOpts}
-                    selectedValues={identifierFilter.length === 0 ? identifierOpts : identifierFilter}
-                    onChange={setIdentifierFilter}
-                  />
-                </th>
-                <th
-                  onClick={() => toggleSort('count')}
-                  className="text-right px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap cursor-pointer hover:bg-bg-panel/60 hover:text-white transition-colors group"
-                >
-                  <div className="inline-flex items-center gap-1.5 justify-end">
-                    <span>Count</span>
-                    {renderSortIcon('count')}
-                  </div>
-                </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Repeated
-                  <ColumnFilterDropdown
-                    title="Repeated"
-                    options={repeatedOpts}
-                    selectedValues={repeatedFilter.length === 0 ? repeatedOpts : repeatedFilter}
-                    onChange={setRepeatedFilter}
-                  />
-                </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Priority
-                  <ColumnFilterDropdown
-                    title="Priority"
-                    options={priorityOpts}
-                    selectedValues={priorityFilter.length === 0 ? priorityOpts : priorityFilter}
-                    onChange={setPriorityFilter}
-                  />
-                </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Description
-                  <ColumnFilterDropdown
-                    title="Description"
-                    options={descriptionOpts}
-                    selectedValues={descriptionFilter.length === 0 ? descriptionOpts : descriptionFilter}
-                    onChange={setDescriptionFilter}
-                  />
-                </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Asset
-                  <ColumnFilterDropdown
-                    title="Asset"
-                    options={assetOpts}
-                    selectedValues={assetFilter.length === 0 ? assetOpts : assetFilter}
-                    onChange={setAssetFilter}
-                  />
-                </th>
-                <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  Status
-                  <ColumnFilterDropdown
-                    title="Status"
-                    options={statusOpts}
-                    selectedValues={statusFilter.length === 0 ? statusOpts : statusFilter}
-                    onChange={setStatusFilter}
-                  />
-                </th>
-                <th className="text-right px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
-                  <span className="sr-only">Action</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {paginatedRows.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="px-4 py-10 text-center text-text-muted italic bg-bg-panel/5">
-                    No alarm records found for the selected FPSO, period, and filters.
-                  </td>
-                </tr>
-              ) : (
-                paginatedRows.map(row => {
-                  const entry = trackerEntries[row.id];
-                  const ackReason = entry?.acknowledgement;
-                  const ackNote = entry?.acknowledgementComment;
-                  const repVal = getRowRepeated(row);
-                  return (
-                    <tr
-                      key={row.id}
-                      onClick={() => setEditingAlarm({ ...row, repeated: repVal })}
-                      className="border-b border-border-panel hover:bg-bg-panel/10 transition-colors cursor-pointer"
+          {/* Most Frequent Alarms Table Card */}
+          <div className="bg-bg-card border border-border-panel rounded-card">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-border-panel bg-bg-panel/40 select-none">
+                    <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
+                      Tag
+                      <ColumnFilterDropdown
+                        title="Tag"
+                        options={tagOpts}
+                        selectedValues={tagFilter.length === 0 ? tagOpts : tagFilter}
+                        onChange={setTagFilter}
+                      />
+                    </th>
+                    <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
+                      Identifier
+                      <ColumnFilterDropdown
+                        title="Identifier"
+                        options={identifierOpts}
+                        selectedValues={identifierFilter.length === 0 ? identifierOpts : identifierFilter}
+                        onChange={setIdentifierFilter}
+                      />
+                    </th>
+                    <th
+                      onClick={() => toggleSort('count')}
+                      className="text-right px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap cursor-pointer hover:bg-bg-panel/60 hover:text-white transition-colors group"
                     >
-                      <td className="px-4 py-3 text-white font-mono font-medium whitespace-nowrap">{row.tag}</td>
-                      <td className="px-4 py-3 text-[#CBD5E1] whitespace-nowrap">{row.identifier}</td>
-                      <td className="px-4 py-3 text-right text-[#CBD5E1] font-mono whitespace-nowrap">{row.count}</td>
-                      <td className="px-4 py-3 whitespace-nowrap">
-                        <RepeatedBadge repeated={repVal} />
-                      </td>
-                      <td className="px-4 py-3 whitespace-nowrap"><PriorityBadge priority={row.priority} /></td>
-                      <td className="px-4 py-3 text-[#CBD5E1] max-w-[320px] truncate" title={row.description}>{row.description}</td>
-                      <td className="px-4 py-3 text-[#CBD5E1] font-mono whitespace-nowrap">{row.asset}</td>
-                      <td
-                        className="px-4 py-3 whitespace-nowrap"
-                        title={
-                          ackReason
-                            ? `Status: ${ackReason}${ackNote ? ` — ${ackNote}` : ''}`
-                            : 'Status: New (Not Acknowledged)'
-                        }
-                      >
-                        <AcknowledgementStatusBadge reason={ackReason} />
-                      </td>
-                      <td
-                        className="px-4 py-3 text-right whitespace-nowrap"
-                        onClick={e => e.stopPropagation()}
-                      >
-                        {ackReason ? (
-                          <button
-                            type="button"
-                            disabled
-                            title="Alarm already acknowledged"
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#0B0F19] border border-[#1E293B] text-xs text-[#64748B] font-medium opacity-45 cursor-not-allowed"
-                          >
-                            <span>Acknowledge</span>
-                            <ChevronDown size={12} className="text-[#64748B]" />
-                          </button>
-                        ) : (
-                          <DropdownMenu.Root>
-                            <DropdownMenu.Trigger asChild>
-                              <button
-                                type="button"
-                                className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#0B0F19] border border-[#2B354C] hover:border-[#3B82F6] text-xs text-white font-medium transition-colors cursor-pointer"
-                              >
-                                <span>Acknowledge</span>
-                                <ChevronDown size={12} className="text-[#94A3B8]" />
-                              </button>
-                            </DropdownMenu.Trigger>
-                            <DropdownMenu.Portal>
-                              <DropdownMenu.Content
-                                align="end"
-                                sideOffset={5}
-                                className="z-[110] bg-[#111827] border border-[#1E293B] rounded-xl shadow-2xl p-1.5 min-w-[215px] select-none"
-                              >
-                                {ACKNOWLEDGEMENT_OPTIONS.map(opt => (
-                                  <DropdownMenu.Item
-                                    key={opt}
-                                    onSelect={() => {
-                                      setPreselectedAckReason(opt);
-                                      setAcknowledgingAlarm({ ...row, repeated: repVal });
-                                    }}
-                                    className="px-3 py-2 rounded-lg cursor-pointer hover:bg-[#1E293B] outline-none transition-colors flex items-center justify-between"
-                                  >
-                                    <AcknowledgementStatusBadge reason={opt} />
-                                  </DropdownMenu.Item>
-                                ))}
-                              </DropdownMenu.Content>
-                            </DropdownMenu.Portal>
-                          </DropdownMenu.Root>
-                        )}
+                      <div className="inline-flex items-center gap-1.5 justify-end">
+                        <span>Count</span>
+                        {renderSortIcon('count')}
+                      </div>
+                    </th>
+                    <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
+                      Repeated
+                      <ColumnFilterDropdown
+                        title="Repeated"
+                        options={repeatedOpts}
+                        selectedValues={repeatedFilter.length === 0 ? repeatedOpts : repeatedFilter}
+                        onChange={setRepeatedFilter}
+                      />
+                    </th>
+                    <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
+                      Priority
+                      <ColumnFilterDropdown
+                        title="Priority"
+                        options={priorityOpts}
+                        selectedValues={priorityFilter.length === 0 ? priorityOpts : priorityFilter}
+                        onChange={setPriorityFilter}
+                      />
+                    </th>
+                    <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
+                      Description
+                      <ColumnFilterDropdown
+                        title="Description"
+                        options={descriptionOpts}
+                        selectedValues={descriptionFilter.length === 0 ? descriptionOpts : descriptionFilter}
+                        onChange={setDescriptionFilter}
+                      />
+                    </th>
+                    <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
+                      Asset
+                      <ColumnFilterDropdown
+                        title="Asset"
+                        options={assetOpts}
+                        selectedValues={assetFilter.length === 0 ? assetOpts : assetFilter}
+                        onChange={setAssetFilter}
+                      />
+                    </th>
+                    <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
+                      Status
+                      <ColumnFilterDropdown
+                        title="Status"
+                        options={statusOpts}
+                        selectedValues={statusFilter.length === 0 ? statusOpts : statusFilter}
+                        onChange={setStatusFilter}
+                      />
+                    </th>
+                    <th className="text-right px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap">
+                      <span className="sr-only">Action</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paginatedRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="px-4 py-10 text-center text-text-muted italic bg-bg-panel/5">
+                        No alarm records found for the selected FPSO, week, and filters.
                       </td>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                  ) : (
+                    paginatedRows.map(row => {
+                      const entry = trackerEntries[row.id];
+                      const ackReason = entry?.acknowledgement;
+                      const ackNote = entry?.acknowledgementComment;
+                      const repVal = getRowRepeated(row);
+                      return (
+                        <tr
+                          key={row.id}
+                          onClick={() =>
+                            setEditingAlarm({
+                              ...row,
+                              week: row.week || selectedWeek,
+                              repeated: repVal,
+                            })
+                          }
+                          className="border-b border-border-panel hover:bg-bg-panel/10 transition-colors cursor-pointer"
+                        >
+                          <td className="px-4 py-3 text-white font-mono font-medium whitespace-nowrap">{row.tag}</td>
+                          <td className="px-4 py-3 text-[#CBD5E1] whitespace-nowrap">{row.identifier}</td>
+                          <td className="px-4 py-3 text-right text-[#CBD5E1] font-mono whitespace-nowrap">{row.count}</td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <RepeatedBadge repeated={repVal} />
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap"><PriorityBadge priority={row.priority} /></td>
+                          <td className="px-4 py-3 text-[#CBD5E1] max-w-[320px] truncate" title={row.description}>{row.description}</td>
+                          <td className="px-4 py-3 text-[#CBD5E1] font-mono whitespace-nowrap">{row.asset}</td>
+                          <td
+                            className="px-4 py-3 whitespace-nowrap"
+                            title={
+                              ackReason
+                                ? `Status: ${ackReason}${ackNote ? ` — ${ackNote}` : ''}`
+                                : 'Status: New (Not Acknowledged)'
+                            }
+                          >
+                            <AcknowledgementStatusBadge reason={ackReason} />
+                          </td>
+                          <td
+                            className="px-4 py-3 text-right whitespace-nowrap"
+                            onClick={e => e.stopPropagation()}
+                          >
+                            {ackReason ? (
+                              <button
+                                type="button"
+                                disabled
+                                title="Alarm already acknowledged"
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#0B0F19] border border-[#1E293B] text-xs text-[#64748B] font-medium opacity-45 cursor-not-allowed"
+                              >
+                                <span>Acknowledge</span>
+                                <ChevronDown size={12} className="text-[#64748B]" />
+                              </button>
+                            ) : (
+                              <DropdownMenu.Root>
+                                <DropdownMenu.Trigger asChild>
+                                  <button
+                                    type="button"
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#0B0F19] border border-[#2B354C] hover:border-[#3B82F6] text-xs text-white font-medium transition-colors cursor-pointer"
+                                  >
+                                    <span>Acknowledge</span>
+                                    <ChevronDown size={12} className="text-[#94A3B8]" />
+                                  </button>
+                                </DropdownMenu.Trigger>
+                                <DropdownMenu.Portal>
+                                  <DropdownMenu.Content
+                                    align="end"
+                                    sideOffset={5}
+                                    className="z-[110] bg-[#111827] border border-[#1E293B] rounded-xl shadow-2xl p-1.5 min-w-[215px] select-none"
+                                  >
+                                    {ACKNOWLEDGEMENT_OPTIONS.map(opt => (
+                                      <DropdownMenu.Item
+                                        key={opt}
+                                        onSelect={() => {
+                                          setPreselectedAckReason(opt);
+                                          setAcknowledgingAlarm({
+                                            ...row,
+                                            week: row.week || selectedWeek,
+                                            repeated: repVal,
+                                          });
+                                        }}
+                                        className="px-3 py-2 rounded-lg cursor-pointer hover:bg-[#1E293B] outline-none transition-colors flex items-center justify-between"
+                                      >
+                                        <AcknowledgementStatusBadge reason={opt} />
+                                      </DropdownMenu.Item>
+                                    ))}
+                                  </DropdownMenu.Content>
+                                </DropdownMenu.Portal>
+                              </DropdownMenu.Root>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
 
-        {/* Pagination Footer */}
-        {filteredRows.length > 0 && (
-          <Pagination
-            total={filteredRows.length}
-            page={page}
-            pageSize={pageSize}
-            onPageChange={setPage}
-            onPageSizeChange={setPageSize}
-          />
-        )}
-      </div>
+            {/* Pagination Footer */}
+            {filteredRows.length > 0 && (
+              <Pagination
+                total={filteredRows.length}
+                page={page}
+                pageSize={pageSize}
+                onPageChange={setPage}
+                onPageSizeChange={setPageSize}
+              />
+            )}
+          </div>
         </>
       )}
 

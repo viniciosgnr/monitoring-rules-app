@@ -34,6 +34,15 @@ const REPEATED_TAGS_SET = new Set([
   '552HS2323',
 ]);
 
+const ALARM_REPORT_WEEKS = [
+  'Nov-W4',
+  'Nov-W3',
+  'Nov-W2',
+  'Nov-W1',
+  'Aug-W1',
+  'Apr-W2',
+] as const;
+
 export default async function AlarmManagementPage() {
   const fpsoRows = await db.select({ code: fpsos.code }).from(fpsos);
   const dbFpsoCodes = Array.from(new Set(fpsoRows.map(f => f.code))).filter(Boolean);
@@ -49,7 +58,7 @@ export default async function AlarmManagementPage() {
     ? (XLSX.utils.sheet_to_json(mfaSheet, { header: 1, defval: '' }) as RawSheetRow[])
     : [];
 
-  const baseUnyAlarms: Omit<MostFrequentAlarmRow, 'id'>[] = mfaRaw
+  const baseUnyAlarms: Omit<MostFrequentAlarmRow, 'id' | 'week'>[] = mfaRaw
     .slice(4)
     .filter(r => r[0] !== '')
     .map((r, idx) => {
@@ -69,7 +78,7 @@ export default async function AlarmManagementPage() {
     });
 
   // Additional Cargo & Engine Room frequent alarms from the Guyana Enterprise report (Slide 9)
-  const extraUnyAlarms: Omit<MostFrequentAlarmRow, 'id'>[] = [
+  const extraUnyAlarms: Omit<MostFrequentAlarmRow, 'id' | 'week'>[] = [
     {
       fpso: 'UNY',
       tag: '663PI5451',
@@ -118,30 +127,56 @@ export default async function AlarmManagementPage() {
 
   const unyAlarms = [...baseUnyAlarms, ...extraUnyAlarms];
 
-  // Ensure every FPSO in the single-select dropdown has realistic frequent alarm rows across _TS/_CR, _ER, and Cargo
+  // Generate weekly records across Nov-W4, Nov-W3, Nov-W2, Nov-W1, Aug-W1, Apr-W2 for each FPSO
+  // so every (Tag + Identifier) instance has a complete Tracker History across weeks.
   const mostFrequentAlarms: MostFrequentAlarmRow[] = [];
   let nextId = 1;
 
-  allFpsos.forEach((fpsoCode, fpsoIdx) => {
-    const factor = fpsoCode === 'UNY' ? 1 : 0.78 + ((fpsoIdx * 13) % 35) / 100;
-    unyAlarms.forEach(item => {
-      const suffix = item.asset.includes('_')
-        ? item.asset.substring(item.asset.indexOf('_'))
-        : '_TS';
-      const scaledCount =
-        fpsoCode === 'UNY' ? item.count : Math.max(5, Math.round(item.count * factor));
+  const weekMultipliers: Record<string, number> = {
+    'Nov-W4': 1.0,
+    'Nov-W3': 0.92,
+    'Nov-W2': 0.86,
+    'Nov-W1': 0.95,
+    'Aug-W1': 0.89,
+    'Apr-W2': 0.81,
+  };
 
-      mostFrequentAlarms.push({
-        id: nextId++,
-        fpso: fpsoCode,
-        tag: item.tag,
-        identifier: item.identifier,
-        count: scaledCount,
-        percentage: item.percentage,
-        priority: item.priority,
-        description: item.description,
-        asset: `${fpsoCode}${suffix}`,
-        repeated: item.repeated,
+  allFpsos.forEach((fpsoCode, fpsoIdx) => {
+    const fpsoFactor = fpsoCode === 'UNY' ? 1 : 0.78 + ((fpsoIdx * 13) % 35) / 100;
+
+    ALARM_REPORT_WEEKS.forEach((weekLabel, weekIdx) => {
+      const weekFactor = weekMultipliers[weekLabel] ?? 1.0;
+
+      unyAlarms.forEach((item, itemIdx) => {
+        const suffix = item.asset.includes('_')
+          ? item.asset.substring(item.asset.indexOf('_'))
+          : '_TS';
+        const rawCount = item.count * fpsoFactor * weekFactor;
+        const scaledCount =
+          fpsoCode === 'UNY' && weekLabel === 'Nov-W4'
+            ? item.count
+            : Math.max(5, Math.round(rawCount));
+        const scaledPct = Number((item.percentage * weekFactor).toFixed(2));
+
+        // Deterministic repeated flag across historical weeks
+        const isRepeatedInWeek =
+          weekIdx === 0
+            ? item.repeated === 'Repeated'
+            : (itemIdx + weekIdx) % 2 === 0;
+
+        mostFrequentAlarms.push({
+          id: nextId++,
+          fpso: fpsoCode,
+          week: weekLabel,
+          tag: item.tag,
+          identifier: item.identifier,
+          count: scaledCount,
+          percentage: scaledPct,
+          priority: item.priority,
+          description: item.description,
+          asset: `${fpsoCode}${suffix}`,
+          repeated: isRepeatedInWeek ? 'Repeated' : 'Current Analysis',
+        });
       });
     });
   });
@@ -153,7 +188,8 @@ export default async function AlarmManagementPage() {
       <div className="p-6 max-w-[1600px] mx-auto">
         <AlarmManagementClient
           fpsos={allFpsos}
-          reportWindow={{ from: '2026-11-02', to: '2026-11-06' }}
+          weeks={[...ALARM_REPORT_WEEKS]}
+          reportWindow={{ from: '2026-11-02', to: '2026-11-30' }}
           mostFrequentAlarms={mostFrequentAlarms}
         />
       </div>
