@@ -1,5 +1,5 @@
 'use client';
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import EquipmentBadge from '@/components/ui/EquipmentBadge';
 import Pagination from '@/components/ui/Pagination';
 import ColumnFilterDropdown from '@/components/ui/ColumnFilterDropdown';
@@ -136,22 +136,9 @@ function CategoryFilterDropdown({
   );
 }
 
-import FpsosFilterDropdown from '@/components/ui/FpsosFilterDropdown';
-
 export default function AuditHistoryTable({ rows }: { rows: AuditEntry[] }) {
   const [page, setPage]                         = useState(1);
   const [pageSize, setPageSize]                 = useState(5);
-  const allFpsos = useMemo(() => {
-    return Array.from(new Set(rows.map(r => r.fpso))).filter(Boolean).sort();
-  }, [rows]);
-  const [selectedFpso, setSelectedFpso]         = useState<string>('UNY');
-
-  useEffect(() => {
-    if (allFpsos.length > 0 && (!selectedFpso || !allFpsos.includes(selectedFpso))) {
-      setSelectedFpso(allFpsos[0]);
-    }
-  }, [allFpsos, selectedFpso]);
-
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [selectedFilters, setSelectedFilters]   = useState<Record<string, string[]>>({});
   const [sortField, setSortField]               = useState<string | null>(null);
@@ -237,10 +224,6 @@ export default function AuditHistoryTable({ rows }: { rows: AuditEntry[] }) {
 
   const filtered = useMemo(() => {
     return rows.filter(r => {
-      if (selectedFpso && r.fpso !== selectedFpso) {
-        return false;
-      }
-
       if (selectedCategories.length > 0 && selectedCategories.length < allCategories.length) {
         const cat = getFriendlyRuleName(r.ruleName);
         if (!selectedCategories.includes(cat)) return false;
@@ -267,7 +250,7 @@ export default function AuditHistoryTable({ rows }: { rows: AuditEntry[] }) {
         return selectedList.includes(val);
       });
     });
-  }, [rows, selectedCategories, allCategories, selectedFilters, columnOptions, period, selectedFpso]);
+  }, [rows, selectedCategories, allCategories, selectedFilters, columnOptions, period]);
 
   const sorted = useMemo(() => {
     if (!sortField) return filtered;
@@ -339,16 +322,6 @@ export default function AuditHistoryTable({ rows }: { rows: AuditEntry[] }) {
         <div className="px-5 py-4 border-b border-[#1E293B] flex items-center justify-between flex-wrap gap-3">
           <h2 className="text-sm font-semibold text-white">Audit history</h2>
           <div className="flex items-center gap-3">
-            {/* FPSO Filter Dropdown */}
-            <FpsosFilterDropdown
-              fpsos={allFpsos}
-              selectedFpso={selectedFpso}
-              onChange={(newFpso) => {
-                setSelectedFpso(newFpso);
-                setPage(1);
-              }}
-            />
-
             {/* Time period filter */}
             <div className="flex items-center gap-1.5">
               <select
@@ -405,7 +378,7 @@ export default function AuditHistoryTable({ rows }: { rows: AuditEntry[] }) {
                           </span>
                         )}
                       </div>
-                      {field !== 'fpso' && <TableColumnFilter field={field} label={label} />}
+                      <TableColumnFilter field={field} label={label} />
                     </th>
                   );
                 })}
@@ -493,7 +466,7 @@ export default function AuditHistoryTable({ rows }: { rows: AuditEntry[] }) {
               </Dialog.Close>
             </div>
             <p className="text-xs text-[#94A3B8] mb-6 leading-relaxed">
-              Are you sure you want to download the current Audit History logs? This will export all filtered records in CSV format compatible with Microsoft Excel.
+              Are you sure you want to download the current Audit History logs? This will export all filtered records in Microsoft Excel (.xlsx) format.
             </p>
 
             <div className="flex justify-end gap-3 pt-4 border-t border-[#1E293B]">
