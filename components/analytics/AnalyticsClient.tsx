@@ -1687,7 +1687,7 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
           </div>
 
           {/* Active Filter Scope Overview */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 my-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mt-6">
             <div className="bg-[#0B0F19] border border-[#1E293B] rounded-xl p-3.5">
               <span className="text-[10px] uppercase font-bold text-[#64748B] tracking-wider block mb-1">FPSO Fleet</span>
               <span className="text-xs font-semibold text-white truncate block">
@@ -1712,16 +1712,6 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
                 {selectedCategories.length === 0 || selectedCategories.length === CATEGORIES_LIST.length ? 'All Categories' : selectedCategories.join(', ')}
               </span>
             </div>
-          </div>
-
-          {/* Summary Preview Box */}
-          <div className="bg-[#0B0F19]/60 border border-[#1E293B] rounded-xl p-4">
-            <h4 className="text-xs font-semibold text-white uppercase tracking-wider mb-2">Report Content Preview</h4>
-            <ul className="text-xs text-[#94A3B8] space-y-1.5 list-disc pl-4">
-              <li><strong>Executive KPI Scorecard:</strong> Accuracy ({globalAccuracy}), False Positive Rate ({globalFalsePositiveRate}), and Lead Time ({avgDaysToTreat}).</li>
-              <li><strong>Top 10 Bad Actor Rules:</strong> Filtered ranking by volume and nuisance alarm frequency.</li>
-              <li><strong>Process System Distribution:</strong> Complete cross-tabulation across gas, water injection, utilities, crude oil, and power generation systems.</li>
-            </ul>
           </div>
         </div>
       )}
