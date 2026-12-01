@@ -40,7 +40,6 @@ interface AlarmDetailsViewProps {
     alarm: MostFrequentAlarmRow;
     entry?: TrackerEntry;
   }>;
-  onSelectHistoryAlarm: (alarm: MostFrequentAlarmRow) => void;
   onBack: () => void;
   onSaveTrackerFields: (
     alarmId: number,
@@ -386,11 +385,123 @@ function formatDateTimeSecond(ms: number): string {
   )}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
 }
 
+interface TrackerHistoryReadModalProps {
+  item: {
+    alarm: MostFrequentAlarmRow;
+    entry?: TrackerEntry;
+  } | null;
+  onClose: () => void;
+}
+
+function TrackerHistoryReadModal({ item, onClose }: TrackerHistoryReadModalProps) {
+  if (!item) return null;
+  const { alarm: histAlarm, entry: histEntry } = item;
+  const statusLabel = histEntry?.acknowledgement || 'New';
+  const weekLabel = histAlarm.week || 'Nov-W4';
+
+  return (
+    <div
+      className="fixed inset-0 z-[130] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-xl bg-[#111827] border border-[#1E293B] rounded-2xl shadow-2xl overflow-hidden text-white"
+        onClick={e => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="px-6 py-4 border-b border-[#1E293B] flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h3 className="text-sm font-semibold text-white">
+              Tracker History: {histAlarm.tag} - {histAlarm.identifier}
+            </h3>
+            <span className="px-2 py-0.5 rounded bg-[#1E293B] border border-[#334155]/50 text-[11px] font-mono text-[#38BDF8] font-medium">
+              {weekLabel}
+            </span>
+            <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#283046] border border-[#3B4664]/60 text-[#E2E8F0] text-[11px] font-semibold whitespace-nowrap">
+              {statusLabel}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-[#64748B] hover:text-white transition-colors cursor-pointer p-1"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* Read-only Fields */}
+        <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-xs font-semibold text-white">
+                Probable Cause of Alarm
+              </span>
+              <span className="text-[11px] text-[#64748B]">1st Initial Analysis</span>
+            </div>
+            <div className="w-full rounded-lg bg-[#0B0F19] border border-[#1E293B] px-3.5 py-2.5 text-xs text-[#E2E8F0] min-h-[64px] whitespace-pre-wrap leading-relaxed select-text">
+              {histEntry?.probableCause ? (
+                histEntry.probableCause
+              ) : (
+                <span className="text-[#64748B] italic">No probable cause recorded for this week.</span>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-xs font-semibold text-white">
+                Solution / Recommendation
+              </span>
+              <span className="text-[11px] text-[#64748B]">1st Recommendation</span>
+            </div>
+            <div className="w-full rounded-lg bg-[#0B0F19] border border-[#1E293B] px-3.5 py-2.5 text-xs text-[#E2E8F0] min-h-[64px] whitespace-pre-wrap leading-relaxed select-text">
+              {histEntry?.recommendation ? (
+                histEntry.recommendation
+              ) : (
+                <span className="text-[#64748B] italic">No recommendation recorded for this week.</span>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <span className="text-xs font-semibold text-white">
+                Further Support / Info (Comments)
+              </span>
+              <span className="text-[11px] text-[#64748B]">
+                Onshore/Offshore feedback, WO #, MOCs
+              </span>
+            </div>
+            <div className="w-full rounded-lg bg-[#0B0F19] border border-[#1E293B] px-3.5 py-2.5 text-xs text-[#E2E8F0] min-h-[64px] whitespace-pre-wrap leading-relaxed select-text">
+              {histEntry?.furtherSupport ? (
+                histEntry.furtherSupport
+              ) : (
+                <span className="text-[#64748B] italic">No further support notes recorded for this week.</span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="px-6 py-3.5 border-t border-[#1E293B] flex items-center justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-5 py-1.5 rounded-full border border-[#334155] text-xs text-[#CBD5E1] hover:text-white hover:border-[#3B82F6] transition-colors cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function AlarmDetailsView({
   alarm,
   initialEntry,
   trackerHistory,
-  onSelectHistoryAlarm,
   onBack,
   onSaveTrackerFields,
   onRequestAcknowledge,
@@ -400,6 +511,10 @@ export default function AlarmDetailsView({
   const [furtherSupport, setFurtherSupport] = useState('');
   const [savedToast, setSavedToast] = useState(false);
   const [isCreateEventOpen, setIsCreateEventOpen] = useState(false);
+  const [viewingHistoryItem, setViewingHistoryItem] = useState<{
+    alarm: MostFrequentAlarmRow;
+    entry?: TrackerEntry;
+  } | null>(null);
 
   // Timeseries panning & range state (matching Alert Review)
   const [panOffset, setPanOffset] = useState<number>(0);
@@ -727,7 +842,6 @@ export default function AlarmDetailsView({
             ) : (
               <div className="divide-y divide-[#1E293B]/70">
                 {trackerHistory.map(({ alarm: histAlarm, entry: histEntry }) => {
-                  const isCurrentWeek = histAlarm.id === alarm.id;
                   const isRep =
                     histAlarm.repeated === 'Repeated' || histAlarm.repeated === 'Yes';
                   const statusText = histEntry?.acknowledgement || 'New';
@@ -735,12 +849,10 @@ export default function AlarmDetailsView({
                   return (
                     <div
                       key={histAlarm.id}
-                      onClick={() => onSelectHistoryAlarm(histAlarm)}
-                      className={`py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 rounded-lg px-2 -mx-2 transition-colors cursor-pointer ${
-                        isCurrentWeek
-                          ? 'bg-[#1E293B]/50'
-                          : 'hover:bg-[#1E293B]/30'
-                      }`}
+                      onClick={() =>
+                        setViewingHistoryItem({ alarm: histAlarm, entry: histEntry })
+                      }
+                      className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 rounded-lg px-2 -mx-2 transition-colors cursor-pointer hover:bg-[#1E293B]/35"
                     >
                       {/* Left: Tag + Identifier + Repeated dot */}
                       <div className="space-y-1 min-w-0">
@@ -763,11 +875,7 @@ export default function AlarmDetailsView({
 
                       {/* Right: Week label + Status badge */}
                       <div className="flex flex-col items-end gap-1.5 shrink-0">
-                        <span
-                          className={`font-mono text-xs font-medium ${
-                            isCurrentWeek ? 'text-[#38BDF8]' : 'text-[#94A3B8]'
-                          }`}
-                        >
+                        <span className="font-mono text-xs font-medium text-[#94A3B8]">
                           {histAlarm.week || 'Nov-W4'}
                         </span>
                         <span className="inline-flex items-center px-2.5 py-1 rounded-md bg-[#283046] border border-[#3B4664]/60 text-[#E2E8F0] text-[11px] font-semibold whitespace-nowrap">
@@ -1067,6 +1175,12 @@ export default function AlarmDetailsView({
         initialDescription={initialEntry?.eventDescription}
         onClose={() => setIsCreateEventOpen(false)}
         onConfirm={handleConfirmCreateEvent}
+      />
+
+      {/* Simplified Read-Only Modal for Tracker History Entries */}
+      <TrackerHistoryReadModal
+        item={viewingHistoryItem}
+        onClose={() => setViewingHistoryItem(null)}
       />
     </div>
   );

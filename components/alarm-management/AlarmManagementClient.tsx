@@ -385,16 +385,29 @@ export default function AlarmManagementClient({
       }));
   }, [normalizedAlarms, selectedFpso, selectedWeek]);
 
-  // Compute Tracker History for the active editingAlarm (all weekly occurrences of the exact same FPSO + Tag + Identifier)
+  // Compute Tracker History for the active editingAlarm (previous weekly occurrences of the exact same FPSO + Tag + Identifier)
   const editingAlarmHistory = useMemo(() => {
     if (!editingAlarm) return [];
-    const matching = normalizedAlarms
-      .filter(
-        r =>
-          r.fpso === editingAlarm.fpso &&
-          r.tag === editingAlarm.tag &&
-          r.identifier === editingAlarm.identifier
-      )
+    const activeWeek = editingAlarm.week || 'Nov-W4';
+    const activeWeekIdx = availableWeeks.indexOf(activeWeek);
+
+    return normalizedAlarms
+      .filter(r => {
+        if (
+          r.fpso !== editingAlarm.fpso ||
+          r.tag !== editingAlarm.tag ||
+          r.identifier !== editingAlarm.identifier
+        ) {
+          return false;
+        }
+        const rowWeek = r.week || 'Nov-W4';
+        if (rowWeek === activeWeek) return false;
+        const rowWeekIdx = availableWeeks.indexOf(rowWeek);
+        if (activeWeekIdx !== -1 && rowWeekIdx !== -1) {
+          return rowWeekIdx > activeWeekIdx;
+        }
+        return true;
+      })
       .map(r => ({
         alarm: {
           ...r,
@@ -403,11 +416,7 @@ export default function AlarmManagementClient({
         },
         entry: trackerEntries[r.id],
       }));
-
-    // Keep key historical weeks shown in the Tracker History card (e.g. Nov-W4, Aug-W1, Apr-W2, plus the active week)
-    const featuredWeeks = new Set(['Nov-W4', 'Aug-W1', 'Apr-W2', editingAlarm.week || 'Nov-W4']);
-    return matching.filter(item => featuredWeeks.has(item.alarm.week || 'Nov-W4'));
-  }, [editingAlarm, normalizedAlarms, trackerEntries]);
+  }, [editingAlarm, normalizedAlarms, trackerEntries, availableWeeks]);
 
   // Column filter options
   const tagOpts = useMemo(
@@ -612,10 +621,6 @@ export default function AlarmManagementClient({
           alarm={editingAlarm}
           initialEntry={trackerEntries[editingAlarm.id]}
           trackerHistory={editingAlarmHistory}
-          onSelectHistoryAlarm={histAlarm => {
-            if (histAlarm.week) setSelectedWeek(histAlarm.week);
-            setEditingAlarm(histAlarm);
-          }}
           onBack={() => setEditingAlarm(null)}
           onSaveTrackerFields={handleSaveTrackerFields}
           onRequestAcknowledge={(alarm, reason) => {
@@ -868,53 +873,19 @@ export default function AlarmManagementClient({
                             className="px-4 py-3 text-right whitespace-nowrap"
                             onClick={e => e.stopPropagation()}
                           >
-                            {ackReason ? (
-                              <button
-                                type="button"
-                                disabled
-                                title="Alarm already acknowledged"
-                                className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#0B0F19] border border-[#1E293B] text-xs text-[#64748B] font-medium opacity-45 cursor-not-allowed"
-                              >
-                                <span>Acknowledge</span>
-                                <ChevronDown size={12} className="text-[#64748B]" />
-                              </button>
-                            ) : (
-                              <DropdownMenu.Root>
-                                <DropdownMenu.Trigger asChild>
-                                  <button
-                                    type="button"
-                                    className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#0B0F19] border border-[#2B354C] hover:border-[#3B82F6] text-xs text-white font-medium transition-colors cursor-pointer"
-                                  >
-                                    <span>Acknowledge</span>
-                                    <ChevronDown size={12} className="text-[#94A3B8]" />
-                                  </button>
-                                </DropdownMenu.Trigger>
-                                <DropdownMenu.Portal>
-                                  <DropdownMenu.Content
-                                    align="end"
-                                    sideOffset={5}
-                                    className="z-[110] bg-[#111827] border border-[#1E293B] rounded-xl shadow-2xl p-1.5 min-w-[215px] select-none"
-                                  >
-                                    {ACKNOWLEDGEMENT_OPTIONS.map(opt => (
-                                      <DropdownMenu.Item
-                                        key={opt}
-                                        onSelect={() => {
-                                          setPreselectedAckReason(opt);
-                                          setAcknowledgingAlarm({
-                                            ...row,
-                                            week: row.week || selectedWeek,
-                                            repeated: repVal,
-                                          });
-                                        }}
-                                        className="px-3 py-2 rounded-lg cursor-pointer hover:bg-[#1E293B] outline-none transition-colors flex items-center justify-between"
-                                      >
-                                        <AcknowledgementStatusBadge reason={opt} />
-                                      </DropdownMenu.Item>
-                                    ))}
-                                  </DropdownMenu.Content>
-                                </DropdownMenu.Portal>
-                              </DropdownMenu.Root>
-                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditingAlarm({
+                                  ...row,
+                                  week: row.week || selectedWeek,
+                                  repeated: repVal,
+                                })
+                              }
+                              className="inline-flex items-center justify-center px-3.5 py-1 rounded-full bg-[#0B0F19] border border-[#2B354C] hover:border-[#3B82F6] hover:text-[#3B82F6] text-xs text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              Details
+                            </button>
                           </td>
                         </tr>
                       );
