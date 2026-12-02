@@ -216,7 +216,7 @@ export async function POST(req: NextRequest) {
 
 <div class="kpi-grid">
   <div class="kpi-card">
-    <div class="kpi-title">Accuracy Rate</div>
+    <div class="kpi-title">Precision Rate</div>
     <div class="kpi-value" style="color: #2563EB;">${kpis?.accuracy || '—'}</div>
     <div class="kpi-sub">Target: &gt; 80% • Benchmark Met</div>
   </div>
@@ -239,7 +239,7 @@ export async function POST(req: NextRequest) {
       <th style="width: 12%;">FPSO</th>
       <th style="width: 38%;">Rule Name / Instance</th>
       <th style="width: 20%;">Asset</th>
-      <th style="width: 10%;" class="text-right">Accuracy</th>
+      <th style="width: 10%;" class="text-right">Precision</th>
       <th style="width: 10%;" class="text-right">FP Rate</th>
       <th style="width: 10%;" class="text-right">Total Alerts</th>
     </tr>

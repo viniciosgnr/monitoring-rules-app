@@ -982,7 +982,7 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
       {activeTab !== 'export' && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
           <KpiCard
-            title="Accuracy"
+            title="Precision"
             value={globalAccuracy}
             subtitle={periodSubtitle}
             formula="(Eligible for Event Manager) / (Eligible for Event Manager + Rejected) × 100"
@@ -1012,16 +1012,16 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
         <>
           {/* Charts Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {/* Accuracy Over Time */}
+            {/* Precision Over Time */}
             <div className="bg-bg-card border border-border-panel rounded-card p-4 flex flex-col justify-between">
               <div>
                 <div className="flex justify-between items-center mb-3">
                   <div className="flex items-center gap-1.5">
-                    <h3 className="text-sm font-semibold text-text-primary">Accuracy Over Time</h3>
+                    <h3 className="text-sm font-semibold text-text-primary">Precision Over Time</h3>
                     <InfoTooltip
-                      title="Accuracy Over Time"
+                      title="Precision Over Time"
                       formula="(Cumulative Eligible for Event Manager / Cumulative Total Treated) × 100"
-                      description="Cumulative progression of accuracy across time intervals for the active filter."
+                      description="Cumulative progression of precision across time intervals for the active filter."
                       statusList={['Eligible for Event Manager', 'Rejected']}
                     />
                   </div>
@@ -1059,16 +1059,16 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
 
           {/* Tables Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
-            {/* Accuracy Breakdown Table Card */}
+            {/* Precision Breakdown Table Card */}
             <div className="bg-bg-card border border-border-panel rounded-card">
               <div className="px-4 py-3 border-b border-border-panel flex items-center justify-between relative z-20">
                 <div className="flex items-center gap-1.5">
-                  <h3 className="text-sm font-semibold text-text-primary">Accuracy Breakdown by Instance</h3>
+                  <h3 className="text-sm font-semibold text-text-primary">Precision Breakdown by Instance</h3>
                   <InfoTooltip
                     side="bottom"
-                    title="Accuracy Breakdown"
+                    title="Precision Breakdown"
                     formula="(Eligible for Event Manager) / Total Evaluations × 100"
-                    description="Individual accuracy for each monitoring rule and asset instance in the filtered period."
+                    description="Individual precision for each monitoring rule and asset instance in the filtered period."
                     statusList={['Eligible for Event Manager', 'Rejected']}
                   />
                 </div>
@@ -1135,7 +1135,7 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
                         className="text-right px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap cursor-pointer hover:bg-bg-panel/60 hover:text-white transition-colors group select-none"
                       >
                         <div className="inline-flex items-center gap-1.5 justify-end">
-                          <span>Accuracy</span>
+                          <span>Precision</span>
                           {accSortField === 'accuracy' ? (
                             accSortDir === 'asc' ? <ArrowUp className="w-3 h-3 text-brand-primary" /> : <ArrowDown className="w-3 h-3 text-brand-primary" />
                           ) : (
@@ -1353,7 +1353,7 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
                       className="text-right px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap w-24 cursor-pointer hover:bg-bg-panel/60 hover:text-white transition-colors group select-none"
                     >
                       <div className="inline-flex items-center gap-1.5 justify-end">
-                        <span>Accuracy</span>
+                        <span>Precision</span>
                         {badActorsSortField === 'accuracy' ? (
                           badActorsSortDir === 'asc' ? <ArrowUp className="w-3 h-3 text-brand-primary" /> : <ArrowDown className="w-3 h-3 text-brand-primary" />
                         ) : (

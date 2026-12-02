@@ -25,7 +25,7 @@ export default function AccuracyChart({ data }: Props) {
           formatter={(value, _name, item) => {
             const count = (item?.payload as { count?: number } | undefined)?.count;
             const countSuffix = typeof count === 'number' ? ` (${count} alerts)` : '';
-            return [`${value}%${countSuffix}`, 'Accuracy'];
+            return [`${value}%${countSuffix}`, 'Precision'];
           }}
         />
         <Line
