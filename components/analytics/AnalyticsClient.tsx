@@ -22,6 +22,38 @@ interface RuleInstanceRow {
   ruleName: string;
   equipmentCode: string;
   fpsoCode: string;
+  timeseries?: string | null;
+}
+
+function TimeseriesCell({ timeseries }: { timeseries?: string | null }) {
+  if (!timeseries || !timeseries.trim()) {
+    return <span className="text-[#64748B] text-xs font-mono">—</span>;
+  }
+  const tags = timeseries.split(/[,;]\s*/).map(t => t.trim()).filter(Boolean);
+  if (tags.length === 0) {
+    return <span className="text-[#64748B] text-xs font-mono">—</span>;
+  }
+  if (tags.length === 1) {
+    return (
+      <span className="text-[#CBD5E1] font-mono text-xs font-normal max-w-[180px] truncate inline-block align-middle" title={tags[0]}>
+        {tags[0]}
+      </span>
+    );
+  }
+  const firstTag = tags[0];
+  const remainingCount = tags.length - 1;
+  const allTagsTooltip = tags.join(', ');
+
+  return (
+    <div className="flex items-center gap-1.5 whitespace-nowrap" title={allTagsTooltip}>
+      <span className="text-[#CBD5E1] font-mono text-xs font-normal max-w-[160px] truncate inline-block align-middle">
+        {firstTag}
+      </span>
+      <span className="px-1 py-0.5 rounded text-[10px] font-mono text-[#94A3B8] bg-[#1E293B]/60 border border-[#334155]/40 cursor-pointer hover:text-white flex-shrink-0">
+        +{remainingCount}
+      </span>
+    </div>
+  );
 }
 
 interface AlertRow {
@@ -147,6 +179,7 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
   const [badActorsFpsoSelected, setBadActorsFpsoSelected] = useState<string[]>([]);
   const [badActorsRuleSelected, setBadActorsRuleSelected] = useState<string[]>([]);
   const [badActorsEquipSelected, setBadActorsEquipSelected] = useState<string[]>([]);
+  const [badActorsTimeseriesSelected, setBadActorsTimeseriesSelected] = useState<string[]>([]);
   const [badActorsPage, setBadActorsPage] = useState(1);
   const [badActorsPageSize, setBadActorsPageSize] = useState(10);
 
@@ -420,18 +453,28 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
     return filteredFpRows.slice(start, start + fpPageSize);
   }, [filteredFpRows, fpPage, fpPageSize]);
 
-  const badActorsBaseRows = useMemo(() => filteredInstances.filter(inst => inst.alertsCount > 0), [filteredInstances]);
+  const badActorsBaseRows = useMemo(
+    () =>
+      [...filteredInstances]
+        .filter(inst => inst.alertsCount > 0)
+        .sort((a, b) => b.alertsCount - a.alertsCount)
+        .slice(0, 100),
+    [filteredInstances]
+  );
   const badActorsFpsoOpts = useMemo(() => Array.from(new Set(badActorsBaseRows.map(i => i.fpsoCode))).filter(Boolean).sort(), [badActorsBaseRows]);
   const badActorsRuleOpts = useMemo(() => Array.from(new Set(badActorsBaseRows.map(i => i.ruleName))).filter(Boolean).sort(), [badActorsBaseRows]);
   const badActorsEquipOpts = useMemo(() => Array.from(new Set(badActorsBaseRows.map(i => i.equipmentCode))).filter(Boolean).sort(), [badActorsBaseRows]);
+  const badActorsTimeseriesOpts = useMemo(() => Array.from(new Set(badActorsBaseRows.map(i => i.timeseries?.trim() || '—'))).filter(Boolean).sort(), [badActorsBaseRows]);
 
-  // Calculate all Bad Actors occurrences (paginated in UI) with local column filters & sorting, strictly respecting global filters
+  // Calculate Top 100 Bad Actors occurrences (paginated in UI) with local column filters & sorting, strictly respecting global filters
   const badActorsList = useMemo(() => {
     const rows = badActorsBaseRows.filter(inst => {
+      const tsVal = inst.timeseries?.trim() || '—';
       const matchFpso = badActorsFpsoSelected.length === 0 || badActorsFpsoSelected.length === badActorsFpsoOpts.length || badActorsFpsoSelected.includes(inst.fpsoCode);
       const matchRule = badActorsRuleSelected.length === 0 || badActorsRuleSelected.length === badActorsRuleOpts.length || badActorsRuleSelected.includes(inst.ruleName);
       const matchEquip = badActorsEquipSelected.length === 0 || badActorsEquipSelected.length === badActorsEquipOpts.length || badActorsEquipSelected.includes(inst.equipmentCode);
-      return matchFpso && matchRule && matchEquip;
+      const matchTs = badActorsTimeseriesSelected.length === 0 || badActorsTimeseriesSelected.length === badActorsTimeseriesOpts.length || badActorsTimeseriesSelected.includes(tsVal);
+      return matchFpso && matchRule && matchEquip && matchTs;
     });
 
     return [...rows].sort((a, b) => {
@@ -450,6 +493,8 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
     badActorsRuleOpts,
     badActorsEquipSelected,
     badActorsEquipOpts,
+    badActorsTimeseriesSelected,
+    badActorsTimeseriesOpts,
     badActorsSortField,
     badActorsSortDir,
   ]);
@@ -1303,12 +1348,12 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
                   <InfoTooltip
                     side="bottom"
                     title="Bad Actors List"
-                    formula="Top rules ranked by highest alert volume"
-                    description="Ranking of rule instances with the highest trigger frequency and noise (Rejected), respecting global FPSO, period, asset, and category filters."
+                    formula="Top 100 rules ranked by highest alert volume"
+                    description="Ranking of the top 100 rule instances with the highest trigger frequency and noise (Rejected), respecting global FPSO, period, asset, and category filters."
                     statusList={['Eligible for Event Manager', 'Rejected', 'Review in Progress', 'New']}
                   />
                 </div>
-                <p className="text-xs text-[#94A3B8] mt-0.5">Most active rule configurations across FPSOs filtered by global criteria</p>
+                <p className="text-xs text-[#94A3B8] mt-0.5">Top 100 most active rule configurations across FPSOs filtered by global criteria</p>
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-xs text-[#94A3B8] font-mono">
@@ -1346,6 +1391,15 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
                         options={badActorsEquipOpts}
                         selectedValues={badActorsEquipSelected.length === 0 ? badActorsEquipOpts : badActorsEquipSelected}
                         onChange={setBadActorsEquipSelected}
+                      />
+                    </th>
+                    <th className="text-left px-4 py-3 text-[10px] font-bold uppercase tracking-wider text-text-primary whitespace-nowrap w-52">
+                      Timeseries
+                      <ColumnFilterDropdown
+                        title="Timeseries"
+                        options={badActorsTimeseriesOpts}
+                        selectedValues={badActorsTimeseriesSelected.length === 0 ? badActorsTimeseriesOpts : badActorsTimeseriesSelected}
+                        onChange={setBadActorsTimeseriesSelected}
                       />
                     </th>
                     <th
@@ -1392,7 +1446,7 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
                 <tbody className="text-xs">
                   {paginatedBadActors.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center text-text-muted italic bg-bg-panel/5">
+                      <td colSpan={7} className="px-4 py-8 text-center text-text-muted italic bg-bg-panel/5">
                         No active bad actor rules found for the selected filters and time period.
                       </td>
                     </tr>
@@ -1405,11 +1459,14 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
                         <td className="py-3 px-4 font-mono text-[#CBD5E1]">
                           {inst.fpsoCode}
                         </td>
-                        <td className="py-3 px-4 text-[#CBD5E1] font-normal max-w-[320px] truncate" title={inst.ruleName}>
+                        <td className="py-3 px-4 text-[#CBD5E1] font-normal max-w-[280px] truncate" title={inst.ruleName}>
                           {inst.ruleName}
                         </td>
                         <td className="py-3 px-4 font-mono text-[#CBD5E1]">
                           {inst.equipmentCode}
+                        </td>
+                        <td className="py-3 px-4">
+                          <TimeseriesCell timeseries={inst.timeseries} />
                         </td>
                         <td className="py-3 px-4 text-right font-mono text-[#CBD5E1]">
                           {inst.accuracy !== null ? `${inst.accuracy}%` : '—'}

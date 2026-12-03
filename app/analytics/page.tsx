@@ -19,6 +19,7 @@ export default async function AnalyticsPage() {
       ruleName: monitoringRules.name,
       equipmentCode: equipment.code,
       fpsoCode: fpsos.code,
+      timeseries: ruleInstances.timeseries,
     })
     .from(ruleInstances)
     .innerJoin(monitoringRules, eq(ruleInstances.ruleId, monitoringRules.id))
