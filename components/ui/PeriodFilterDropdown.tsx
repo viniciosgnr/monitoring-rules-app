@@ -15,12 +15,16 @@ export const PRESET_PERIODS: PresetPeriod[] = [
 const MONTH_SHORT_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
 
-interface PeriodFilterDropdownProps {
-  value: PresetPeriod;
+interface PeriodFilterDropdownProps<T extends string = PresetPeriod> {
+  value: T | 'Custom dates';
   customFrom: string; // YYYY-MM-DD HH:mm:ss (or YYYY-MM-DD)
   customTo: string;   // YYYY-MM-DD HH:mm:ss (or YYYY-MM-DD)
-  onSelectPreset: (period: Exclude<PresetPeriod, 'Custom dates'>) => void;
+  onSelectPreset: (period: Exclude<T, 'Custom dates'>) => void;
   onApplyCustomDates: (from: string, to: string) => void;
+  presetOptions?: readonly string[];
+  showCalendarIcon?: boolean;
+  customOnly?: boolean;
+  hideTime?: boolean;
 }
 
 function pad2(n: number): string {
@@ -53,17 +57,35 @@ function formatDateTime(date: Date): string {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }
 
-export default function PeriodFilterDropdown({
+function formatDateOnly(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+function extractDateOnlyStr(val: string): string {
+  const trimmed = (val || '').trim();
+  if (!trimmed) return '';
+  return trimmed.split(/[T ]/)[0];
+}
+
+export default function PeriodFilterDropdown<T extends string = PresetPeriod>({
   value,
   customFrom,
   customTo,
   onSelectPreset,
   onApplyCustomDates,
-}: PeriodFilterDropdownProps) {
+  presetOptions = PRESET_PERIODS,
+  showCalendarIcon = false,
+  customOnly = false,
+  hideTime = false,
+}: PeriodFilterDropdownProps<T>) {
   const [isOpen, setIsOpen] = useState(false);
-  const [stagedOption, setStagedOption] = useState<PresetPeriod>(value);
-  const [stagedFrom, setStagedFrom] = useState<string>(() => normalizeDateTimeStr(customFrom, '00:00:00'));
-  const [stagedTo, setStagedTo] = useState<string>(() => normalizeDateTimeStr(customTo, '23:59:59'));
+  const [stagedOption, setStagedOption] = useState<string>(customOnly ? 'Custom dates' : value);
+  const [stagedFrom, setStagedFrom] = useState<string>(() =>
+    hideTime ? extractDateOnlyStr(customFrom) : normalizeDateTimeStr(customFrom, '00:00:00')
+  );
+  const [stagedTo, setStagedTo] = useState<string>(() =>
+    hideTime ? extractDateOnlyStr(customTo) : normalizeDateTimeStr(customTo, '23:59:59')
+  );
 
   // Calendar popover state ('from' | 'to' | null)
   const [activeCalendarField, setActiveCalendarField] = useState<'from' | 'to' | null>(null);
@@ -91,19 +113,19 @@ export default function PeriodFilterDropdown({
 
   const handleOpenToggle = () => {
     if (!isOpen) {
-      setStagedOption(value);
-      setStagedFrom(normalizeDateTimeStr(customFrom, '00:00:00'));
-      setStagedTo(normalizeDateTimeStr(customTo, '23:59:59'));
+      setStagedOption(customOnly ? 'Custom dates' : value);
+      setStagedFrom(hideTime ? extractDateOnlyStr(customFrom) : normalizeDateTimeStr(customFrom, '00:00:00'));
+      setStagedTo(hideTime ? extractDateOnlyStr(customTo) : normalizeDateTimeStr(customTo, '23:59:59'));
       setActiveCalendarField(null);
       setShowMonthYearSelect(false);
     }
     setIsOpen(prev => !prev);
   };
 
-  const handleOptionClick = (option: PresetPeriod) => {
+  const handleOptionClick = (option: string) => {
     setStagedOption(option);
     if (option !== 'Custom dates') {
-      onSelectPreset(option);
+      onSelectPreset(option as Exclude<T, 'Custom dates'>);
       setIsOpen(false);
       setActiveCalendarField(null);
     } else {
@@ -111,12 +133,12 @@ export default function PeriodFilterDropdown({
         const d = new Date();
         d.setDate(d.getDate() - 7);
         d.setHours(0, 0, 0, 0);
-        setStagedFrom(formatDateTime(d));
+        setStagedFrom(hideTime ? formatDateOnly(d) : formatDateTime(d));
       }
       if (!stagedTo) {
         const d = new Date();
         d.setHours(23, 59, 59, 0);
-        setStagedTo(formatDateTime(d));
+        setStagedTo(hideTime ? formatDateOnly(d) : formatDateTime(d));
       }
     }
   };
@@ -148,11 +170,14 @@ export default function PeriodFilterDropdown({
       current.getMinutes(),
       current.getSeconds()
     );
-    const formatted = formatDateTime(updated);
+    const formatted = hideTime ? formatDateOnly(updated) : formatDateTime(updated);
     if (activeCalendarField === 'from') {
       setStagedFrom(formatted);
     } else {
       setStagedTo(formatted);
+    }
+    if (hideTime) {
+      setActiveCalendarField(null);
     }
   };
 
@@ -220,20 +245,28 @@ export default function PeriodFilterDropdown({
 
   const handleApply = () => {
     if (stagedFrom && stagedTo) {
-      const fromNorm = normalizeDateTimeStr(stagedFrom, '00:00:00');
-      const toNorm = normalizeDateTimeStr(stagedTo, '23:59:59');
-      const start = fromNorm <= toNorm ? fromNorm : toNorm;
-      const end = fromNorm <= toNorm ? toNorm : fromNorm;
-      onApplyCustomDates(start, end);
+      if (hideTime) {
+        const fromDate = extractDateOnlyStr(stagedFrom);
+        const toDate = extractDateOnlyStr(stagedTo);
+        const start = fromDate <= toDate ? fromDate : toDate;
+        const end = fromDate <= toDate ? toDate : fromDate;
+        onApplyCustomDates(start, end);
+      } else {
+        const fromNorm = normalizeDateTimeStr(stagedFrom, '00:00:00');
+        const toNorm = normalizeDateTimeStr(stagedTo, '23:59:59');
+        const start = fromNorm <= toNorm ? fromNorm : toNorm;
+        const end = fromNorm <= toNorm ? toNorm : fromNorm;
+        onApplyCustomDates(start, end);
+      }
       setIsOpen(false);
       setActiveCalendarField(null);
     }
   };
 
   const handleCancel = () => {
-    setStagedOption(value);
-    setStagedFrom(normalizeDateTimeStr(customFrom, '00:00:00'));
-    setStagedTo(normalizeDateTimeStr(customTo, '23:59:59'));
+    setStagedOption(customOnly ? 'Custom dates' : value);
+    setStagedFrom(hideTime ? extractDateOnlyStr(customFrom) : normalizeDateTimeStr(customFrom, '00:00:00'));
+    setStagedTo(hideTime ? extractDateOnlyStr(customTo) : normalizeDateTimeStr(customTo, '23:59:59'));
     setActiveCalendarField(null);
     setIsOpen(false);
   };
@@ -250,8 +283,10 @@ export default function PeriodFilterDropdown({
     activeDateObj.getDate() === day;
 
   const buttonLabel =
-    value === 'Custom dates' && customFrom && customTo
-      ? `${customFrom} to ${customTo}`
+    (customOnly || value === 'Custom dates') && customFrom && customTo
+      ? hideTime
+        ? `${extractDateOnlyStr(customFrom)} to ${extractDateOnlyStr(customTo)}`
+        : `${customFrom} to ${customTo}`
       : value;
 
   return (
@@ -260,10 +295,11 @@ export default function PeriodFilterDropdown({
       <button
         type="button"
         onClick={handleOpenToggle}
-        className={`bg-[#0B0F19] border rounded-md px-3.5 py-1.5 text-xs text-white flex items-center gap-2.5 cursor-pointer transition-colors ${
-          isOpen ? 'border-[#3B82F6]' : 'border-[#1E293B] hover:border-[#3B82F6]'
+        className={`bg-[#0e131f] border rounded-lg px-3.5 py-1.5 text-xs text-white flex items-center gap-2 cursor-pointer transition-colors ${
+          isOpen ? 'border-[#3B82F6]' : 'border-[#232938] hover:border-[#3B82F6]'
         }`}
       >
+        {showCalendarIcon && <Calendar size={13} className="text-[#94A3B8] shrink-0" />}
         <span className="truncate max-w-[260px]">{buttonLabel}</span>
         <ChevronDown
           size={13}
@@ -274,29 +310,31 @@ export default function PeriodFilterDropdown({
       {/* Dropdown Menu */}
       {isOpen && (
         <div className="absolute right-0 mt-1.5 w-[264px] bg-[#161923] border border-[#2B3142] rounded-lg shadow-2xl z-50 overflow-visible">
-          <div className="py-1">
-            {PRESET_PERIODS.map(option => {
-              const isSelected = stagedOption === option;
-              return (
-                <button
-                  key={option}
-                  type="button"
-                  onClick={() => handleOptionClick(option)}
-                  className={`w-full text-left px-4 py-2.5 text-[13px] transition-colors cursor-pointer block ${
-                    isSelected
-                      ? 'bg-[#4A526D] text-white font-semibold'
-                      : 'text-[#CBD5E1] hover:bg-[#232838] hover:text-white font-medium'
-                  }`}
-                >
-                  {option}
-                </button>
-              );
-            })}
-          </div>
+          {!customOnly && (
+            <div className="py-1 max-h-64 overflow-y-auto custom-scrollbar">
+              {presetOptions.map(option => {
+                const isSelected = stagedOption === option;
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => handleOptionClick(option)}
+                    className={`w-full text-left px-4 py-2.5 text-[13px] transition-colors cursor-pointer block ${
+                      isSelected
+                        ? 'bg-[#4A526D] text-white font-semibold'
+                        : 'text-[#CBD5E1] hover:bg-[#232838] hover:text-white font-medium'
+                    }`}
+                  >
+                    {option}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Expanded Custom Dates Form */}
-          {stagedOption === 'Custom dates' && (
-            <div className="p-4 pt-3 bg-[#161923] border-t border-[#262C3D] rounded-b-lg space-y-3.5 relative">
+          {(customOnly || stagedOption === 'Custom dates') && (
+            <div className={`p-4 ${customOnly ? 'rounded-lg' : 'pt-3 border-t border-[#262C3D] rounded-b-lg'} bg-[#161923] space-y-3.5 relative`}>
               {/* From Field */}
               <div>
                 <label className="block text-xs font-semibold text-[#E2E8F0] mb-1.5">
@@ -447,7 +485,7 @@ export default function PeriodFilterDropdown({
                   </div>
 
                   {/* Days Grid */}
-                  <div className="grid grid-cols-7 gap-y-1 text-center pb-3 border-b border-[#232938]">
+                  <div className={`grid grid-cols-7 gap-y-1 text-center ${hideTime ? 'pb-1' : 'pb-3 border-b border-[#232938]'}`}>
                     {Array.from({ length: firstDayOfWeek }).map((_, i) => (
                       <div key={`empty-${i}`} className="w-8 h-8" />
                     ))}
@@ -471,6 +509,7 @@ export default function PeriodFilterDropdown({
                   </div>
 
                   {/* SLB Optisite Time Spinner (HH : mm : ss) */}
+                  {!hideTime && (
                   <div className="pt-3 flex items-center justify-center gap-2.5">
                     {/* Hours */}
                     <div className="flex flex-col items-center gap-1">
@@ -554,6 +593,7 @@ export default function PeriodFilterDropdown({
                       </button>
                     </div>
                   </div>
+                  )}
                 </div>
               )}
             </div>

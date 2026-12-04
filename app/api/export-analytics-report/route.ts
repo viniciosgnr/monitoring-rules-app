@@ -84,7 +84,7 @@ export async function POST(req: NextRequest) {
     padding: 10px 14px;
     margin-bottom: 16px;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     gap: 10px;
   }
   .filter-item {
@@ -197,20 +197,12 @@ export async function POST(req: NextRequest) {
 
 <div class="filter-summary">
   <div class="filter-item">
-    <span class="filter-label">FPSO Fleet</span>
-    <span class="filter-value">${filters?.fpsos || 'All FPSOs'}</span>
+    <span class="filter-label">FPSO</span>
+    <span class="filter-value">${filters?.fpsos || 'UNY'}</span>
   </div>
   <div class="filter-item">
     <span class="filter-label">Evaluation Period</span>
     <span class="filter-value">${filters?.period || 'All time'}</span>
-  </div>
-  <div class="filter-item">
-    <span class="filter-label">Monitored Assets</span>
-    <span class="filter-value">${filters?.equipments || 'All Assets'}</span>
-  </div>
-  <div class="filter-item">
-    <span class="filter-label">Rule Categories</span>
-    <span class="filter-value">${filters?.categories || 'All Categories'}</span>
   </div>
 </div>
 

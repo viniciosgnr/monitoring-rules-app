@@ -165,6 +165,22 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
   const [selectedEquipments, setSelectedEquipments] = useState<string[]>([]);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
 
+  // Dedicated simplified filters for the Export sub-tab (Single FPSO + Custom Date range only)
+  const [exportFpso, setExportFpso] = useState<string>(() =>
+    allFpsos.includes('UNY') ? 'UNY' : allFpsos[0] || 'UNY'
+  );
+  const [exportCustomFrom, setExportCustomFrom] = useState<string>(() => {
+    const latestIso = (alertsList || []).reduce((max, a) => (a.triggeredAt > max ? a.triggeredAt : max), '');
+    const endRef = latestIso ? new Date(latestIso) : new Date();
+    const startRef = new Date(endRef.getFullYear(), endRef.getMonth(), endRef.getDate() - 29);
+    return `${startRef.getFullYear()}-${String(startRef.getMonth() + 1).padStart(2, '0')}-${String(startRef.getDate()).padStart(2, '0')}`;
+  });
+  const [exportCustomTo, setExportCustomTo] = useState<string>(() => {
+    const latestIso = (alertsList || []).reduce((max, a) => (a.triggeredAt > max ? a.triggeredAt : max), '');
+    const endRef = latestIso ? new Date(latestIso) : new Date();
+    return `${endRef.getFullYear()}-${String(endRef.getMonth() + 1).padStart(2, '0')}-${String(endRef.getDate()).padStart(2, '0')}`;
+  });
+
   // Local column filters for Overview breakdown tables
   const [accuracyFpsoSelected, setAccuracyFpsoSelected] = useState<string[]>([]);
   const [accuracyRuleSelected, setAccuracyRuleSelected] = useState<string[]>([]);
@@ -948,6 +964,129 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
     return alertsBySystemData.reduce((sum, item) => sum + item.total, 0);
   }, [alertsBySystemData]);
 
+  // Dedicated calculations for the Export sub-tab (scoped strictly to exportFpso + Custom Date range, full days)
+  const exportReportData = useMemo(() => {
+    const fDate = (exportCustomFrom || '').trim().split(/[T ]/)[0];
+    const tDate = (exportCustomTo || '').trim().split(/[T ]/)[0];
+    const [fy, fm, fd] = fDate.split('-').map(Number);
+    const [ty, tm, td] = tDate.split('-').map(Number);
+    const startBound = new Date(fy, fm - 1, fd, 0, 0, 0, 0);
+    const endBound = new Date(ty, tm - 1, td, 23, 59, 59, 999);
+    const periodLabel = `${fDate} to ${tDate}`;
+
+    const startMs = startBound.getTime();
+    const endMs = endBound.getTime();
+
+    const scopedInstances = ruleInstances
+      .filter(inst => inst.fpsoCode === exportFpso)
+      .map(inst => {
+        const instAlerts = (alertsList || []).filter(a => {
+          if (a.instanceId !== inst.id) return false;
+          const tTime = new Date(a.triggeredAt).getTime();
+          return tTime >= startMs && tTime <= endMs;
+        });
+        const alertsCount = instAlerts.length;
+        const falsePositives = instAlerts.filter(a => a.status === 'rejected').length;
+        const correctActions = instAlerts.filter(a => a.status === 'eligible_for_em' || a.status === 'validated').length;
+        const totalEvaluations = correctActions + falsePositives;
+        const accuracy = totalEvaluations > 0 ? parseFloat(((correctActions / totalEvaluations) * 100).toFixed(1)) : null;
+        const fpRate = totalEvaluations > 0 ? parseFloat(((falsePositives / totalEvaluations) * 100).toFixed(1)) : null;
+        return {
+          ...inst,
+          alertsCount,
+          falsePositives,
+          correctActions,
+          totalEvaluations,
+          accuracy,
+          fpRate,
+        };
+      });
+
+    const totalEvals = scopedInstances.reduce((s, i) => s + i.totalEvaluations, 0);
+    const totalCorrect = scopedInstances.reduce((s, i) => s + i.correctActions, 0);
+    const totalFP = scopedInstances.reduce((s, i) => s + i.falsePositives, 0);
+
+    const accuracyKpi = totalEvals > 0 ? `${((totalCorrect / totalEvals) * 100).toFixed(1)}%` : '—';
+    const fpRateKpi = totalEvals > 0 ? `${((totalFP / totalEvals) * 100).toFixed(1)}%` : '—';
+
+    const scopedTreatedAlerts = (alertsList || []).filter(a => {
+      if (a.fpsoCode !== exportFpso) return false;
+      const tTime = new Date(a.triggeredAt).getTime();
+      if (tTime < startMs || tTime > endMs) return false;
+      return (a.status === 'eligible_for_em' || a.status === 'validated' || a.status === 'rejected') && a.reviewedAt;
+    });
+
+    const avgDaysKpi =
+      scopedTreatedAlerts.length > 0
+        ? `${(
+            scopedTreatedAlerts.reduce((sum, a) => {
+              const diffMs = new Date(a.reviewedAt!).getTime() - new Date(a.triggeredAt).getTime();
+              return sum + Math.max(0, diffMs / (1000 * 60 * 60 * 24));
+            }, 0) / scopedTreatedAlerts.length
+          ).toFixed(2)} days`
+        : '—';
+
+    const badActors = scopedInstances
+      .filter(i => i.alertsCount > 0)
+      .sort((a, b) => b.alertsCount - a.alertsCount)
+      .slice(0, 10)
+      .map(b => ({
+        fpsoCode: b.fpsoCode,
+        ruleName: b.ruleName,
+        equipmentCode: b.equipmentCode,
+        accuracy: b.accuracy,
+        fpRate: b.fpRate,
+        alertsCount: b.alertsCount,
+      }));
+
+    const systemSet = new Set<string>(DEFAULT_SYSTEMS);
+    alertsList.forEach(a => {
+      if (a.system) systemSet.add(a.system);
+    });
+    const sysCounts: Record<string, { eligible: number; rejected: number; reviewInProgress: number; newCount: number }> = {};
+    systemSet.forEach(sys => {
+      sysCounts[sys] = { eligible: 0, rejected: 0, reviewInProgress: 0, newCount: 0 };
+    });
+
+    alertsList.forEach(a => {
+      if (a.fpsoCode !== exportFpso) return;
+      const tTime = new Date(a.triggeredAt).getTime();
+      if (tTime < startMs || tTime > endMs) return;
+      const sys = a.system || 'Utility System';
+      if (!sysCounts[sys]) sysCounts[sys] = { eligible: 0, rejected: 0, reviewInProgress: 0, newCount: 0 };
+      if (a.status === 'eligible_for_em' || a.status === 'validated') sysCounts[sys].eligible += 1;
+      else if (a.status === 'rejected') sysCounts[sys].rejected += 1;
+      else if (a.status === 'review_in_progress' || a.status === 'validation_in_progress') sysCounts[sys].reviewInProgress += 1;
+      else if (a.status === 'new' || a.status === 'to_be_validated') sysCounts[sys].newCount += 1;
+    });
+
+    const alertsBySystem = Array.from(systemSet)
+      .map(system => {
+        const entry = sysCounts[system];
+        const total = entry.eligible + entry.rejected + entry.reviewInProgress + entry.newCount;
+        return {
+          system,
+          eligible: entry.eligible,
+          rejected: entry.rejected,
+          reviewInProgress: entry.reviewInProgress,
+          total,
+        };
+      })
+      .sort((a, b) => b.total - a.total || a.system.localeCompare(b.system));
+
+    return {
+      fpso: exportFpso,
+      periodLabel,
+      kpis: {
+        accuracy: accuracyKpi,
+        fpRate: fpRateKpi,
+        avgDays: avgDaysKpi,
+      },
+      badActors,
+      alertsBySystem,
+    };
+  }, [exportFpso, exportCustomFrom, exportCustomTo, ruleInstances, alertsList]);
+
   return (
     <>
       {/* Navigation Sub-tabs & Global Filters Header */}
@@ -987,40 +1126,64 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
         </div>
 
         {/* Global Filters Control Bar */}
-        <div className="flex flex-wrap gap-2.5 items-center">
-          <FpsosFilterDropdown
-            fpsos={allFpsos}
-            isMultiSelect={true}
-            selectedFpsos={selectedFpsos}
-            onMultiChange={setSelectedFpsos}
-            baseLabel="All FPSOs"
-          />
-          <PeriodFilterDropdown
-            value={period}
-            customFrom={customFrom}
-            customTo={customTo}
-            onSelectPreset={p => setPeriod(p)}
-            onApplyCustomDates={(from, to) => {
-              setCustomFrom(from);
-              setCustomTo(to);
-              setPeriod('Custom dates');
-            }}
-          />
-          <ColumnFilterDropdown
-            variant="select"
-            placeholder="All Assets"
-            options={equipments}
-            selectedValues={selectedEquipments}
-            onChange={setSelectedEquipments}
-          />
-          <ColumnFilterDropdown
-            variant="select"
-            placeholder="All Categories"
-            options={CATEGORIES_LIST}
-            selectedValues={selectedCategories}
-            onChange={setSelectedCategories}
-          />
-        </div>
+        {activeTab === 'export' ? (
+          <div className="flex flex-wrap gap-2.5 items-center">
+            <FpsosFilterDropdown
+              fpsos={allFpsos}
+              isMultiSelect={false}
+              selectedFpso={exportFpso}
+              onChange={setExportFpso}
+            />
+            <PeriodFilterDropdown
+              value="Custom dates"
+              customOnly={true}
+              hideTime={true}
+              showCalendarIcon={true}
+              customFrom={exportCustomFrom}
+              customTo={exportCustomTo}
+              onSelectPreset={() => {}}
+              onApplyCustomDates={(from, to) => {
+                setExportCustomFrom(from);
+                setExportCustomTo(to);
+              }}
+            />
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-2.5 items-center">
+            <FpsosFilterDropdown
+              fpsos={allFpsos}
+              isMultiSelect={true}
+              selectedFpsos={selectedFpsos}
+              onMultiChange={setSelectedFpsos}
+              baseLabel="All FPSOs"
+            />
+            <PeriodFilterDropdown
+              value={period}
+              customFrom={customFrom}
+              customTo={customTo}
+              onSelectPreset={p => setPeriod(p)}
+              onApplyCustomDates={(from, to) => {
+                setCustomFrom(from);
+                setCustomTo(to);
+                setPeriod('Custom dates');
+              }}
+            />
+            <ColumnFilterDropdown
+              variant="select"
+              placeholder="All Assets"
+              options={equipments}
+              selectedValues={selectedEquipments}
+              onChange={setSelectedEquipments}
+            />
+            <ColumnFilterDropdown
+              variant="select"
+              placeholder="All Categories"
+              options={CATEGORIES_LIST}
+              selectedValues={selectedCategories}
+              onChange={setSelectedCategories}
+            />
+          </div>
+        )}
       </div>
 
       {/* Global KPI Cards: Only displayed on Overview & Trends and Alerts Treated tabs */}
@@ -1647,7 +1810,7 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-border-panel">
             <div>
               <div className="flex items-center gap-2">
-                <FileText className="text-brand-primary" size={20} />
+                <FileText className="text-[#3B82F6]" size={20} />
                 <h3 className="text-base font-semibold text-white tracking-tight">
                   Executive Analytics Report Export
                 </h3>
@@ -1667,31 +1830,12 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
 
                     const payload = {
                       filters: {
-                        fpsos: selectedFpsos.length === 0 || selectedFpsos.length === allFpsos.length ? 'All FPSOs' : selectedFpsos.join(', '),
-                        period: periodSubtitle,
-                        equipments: selectedEquipments.length === 0 || selectedEquipments.length === equipments.length ? 'All Assets' : `${selectedEquipments.length} selected assets`,
-                        categories: selectedCategories.length === 0 || selectedCategories.length === CATEGORIES_LIST.length ? 'All Categories' : selectedCategories.join(', '),
+                        fpsos: exportReportData.fpso,
+                        period: exportReportData.periodLabel,
                       },
-                      kpis: {
-                        accuracy: globalAccuracy,
-                        fpRate: globalFalsePositiveRate,
-                        avgDays: avgDaysToTreat,
-                      },
-                      badActors: badActorsList.slice(0, 10).map(b => ({
-                        fpsoCode: b.fpsoCode,
-                        ruleName: b.ruleName,
-                        equipmentCode: b.equipmentCode,
-                        accuracy: b.accuracy,
-                        fpRate: b.fpRate,
-                        alertsCount: b.alertsCount,
-                      })),
-                      alertsBySystem: alertsBySystemData.map(s => ({
-                        system: s.system,
-                        eligible: s.eligible,
-                        rejected: s.rejected,
-                        reviewInProgress: s.reviewInProgress,
-                        total: s.total,
-                      })),
+                      kpis: exportReportData.kpis,
+                      badActors: exportReportData.badActors,
+                      alertsBySystem: exportReportData.alertsBySystem,
                     };
 
                     const res = await fetch('/api/export-analytics-report', {
@@ -1706,7 +1850,7 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
                     const url = window.URL.createObjectURL(blob);
                     const a = document.createElement('a');
                     a.href = url;
-                    a.download = `Analytics_Report_${new Date().toISOString().slice(0, 10)}.pdf`;
+                    a.download = `Analytics_Report_${exportReportData.fpso}_${new Date().toISOString().slice(0, 10)}.pdf`;
                     document.body.appendChild(a);
                     a.click();
                     a.remove();
@@ -1721,7 +1865,7 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
                     setIsExporting(false);
                   }
                 }}
-                className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-brand-primary text-white text-xs font-semibold hover:bg-brand-primary/90 transition-all shadow-md disabled:opacity-50 cursor-pointer"
+                className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold transition-colors shadow-sm disabled:opacity-50 cursor-pointer whitespace-nowrap"
               >
                 {isExporting ? (
                   <>
@@ -1743,30 +1887,18 @@ export default function AnalyticsClient({ equipments, ruleInstances, alertsList 
             </div>
           </div>
 
-          {/* Active Filter Scope Overview */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mt-6">
+          {/* Simplified Active Filter Scope Overview (FPSO & Period) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6">
             <div className="bg-[#0B0F19] border border-[#1E293B] rounded-xl p-3.5">
-              <span className="text-[10px] uppercase font-bold text-[#64748B] tracking-wider block mb-1">FPSO Fleet</span>
-              <span className="text-xs font-semibold text-white truncate block">
-                {selectedFpsos.length === 0 || selectedFpsos.length === allFpsos.length ? 'All FPSOs' : selectedFpsos.join(', ')}
+              <span className="text-[10px] uppercase font-bold text-[#64748B] tracking-wider block mb-1">FPSO</span>
+              <span className="text-xs font-semibold text-white font-mono truncate block">
+                {exportReportData.fpso}
               </span>
             </div>
             <div className="bg-[#0B0F19] border border-[#1E293B] rounded-xl p-3.5">
               <span className="text-[10px] uppercase font-bold text-[#64748B] tracking-wider block mb-1">Period</span>
               <span className="text-xs font-semibold text-white truncate block">
-                {periodSubtitle}
-              </span>
-            </div>
-            <div className="bg-[#0B0F19] border border-[#1E293B] rounded-xl p-3.5">
-              <span className="text-[10px] uppercase font-bold text-[#64748B] tracking-wider block mb-1">Monitored Assets</span>
-              <span className="text-xs font-semibold text-white truncate block">
-                {selectedEquipments.length === 0 || selectedEquipments.length === equipments.length ? 'All Assets' : `${selectedEquipments.length} Assets`}
-              </span>
-            </div>
-            <div className="bg-[#0B0F19] border border-[#1E293B] rounded-xl p-3.5">
-              <span className="text-[10px] uppercase font-bold text-[#64748B] tracking-wider block mb-1">Rule Categories</span>
-              <span className="text-xs font-semibold text-white truncate block">
-                {selectedCategories.length === 0 || selectedCategories.length === CATEGORIES_LIST.length ? 'All Categories' : selectedCategories.join(', ')}
+                {exportReportData.periodLabel}
               </span>
             </div>
           </div>
