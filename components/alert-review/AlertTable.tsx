@@ -35,6 +35,9 @@ interface AlertRow {
   status: Status;
   severity?: string | null;
   tier?: string | null;
+  focalPoint?: string | null;
+  validationIndicator?: string | null;
+  reportedBy?: string | null;
   eventId?: string | null;
   eventDescription?: string | null;
   comment?: string | null;
@@ -690,11 +693,38 @@ export default function AlertTable({
     return generateNextEventRef(fpsoForEvent, data);
   }, [selectedAlertsForGrouping, selectedFpsos, data]);
 
-  const handleConfirmGrouping = async (generatedEventId: string, description: string, severity: string, generatedEventRef?: string) => {
+  const handleConfirmGrouping = async (
+    generatedEventId: string,
+    description: string,
+    tier: string,
+    generatedEventRef?: string,
+    extra?: {
+      focalPoint: string;
+      focalPointEmail: string;
+      validationIndicator: 'VAL-0001' | 'VALNR-0002';
+      reportedBy: string;
+    }
+  ) => {
     const idsToGroup = Array.from(selectedAlertIds);
     const finalEventRef = generatedEventRef || currentGeneratedEventRef;
-    setData(prev => prev.map(r => idsToGroup.includes(r.id) ? { ...r, eventId: generatedEventId, eventRef: finalEventRef, eventDescription: description, severity } : r));
-    await groupAlerts(idsToGroup, generatedEventId, description, severity, finalEventRef);
+    setData(prev =>
+      prev.map(r =>
+        idsToGroup.includes(r.id)
+          ? {
+              ...r,
+              eventId: generatedEventId,
+              eventRef: finalEventRef,
+              eventDescription: description,
+              tier,
+              severity: tier,
+              focalPoint: extra?.focalPoint ?? r.focalPoint ?? null,
+              validationIndicator: extra?.validationIndicator ?? r.validationIndicator ?? 'VALNR-0002',
+              reportedBy: extra?.reportedBy ?? r.reportedBy ?? null,
+            }
+          : r
+      )
+    );
+    await groupAlerts(idsToGroup, generatedEventId, description, tier, finalEventRef, extra);
     setSelectedAlertIds(new Set());
   };
 
@@ -1246,8 +1276,11 @@ export default function AlertTable({
         selectedAlerts={selectedGroupAlerts}
         generatedEventId={selectedGroupEventId || ''}
         mode="view"
+        initialTier={selectedGroupAlerts[0]?.tier || selectedGroupAlerts[0]?.severity || ''}
         initialSeverity={selectedGroupAlerts[0]?.severity || selectedGroupAlerts[0]?.tier || ''}
         initialDescription={selectedGroupAlerts[0]?.eventDescription || ''}
+        initialFocalPoint={selectedGroupAlerts[0]?.focalPoint || null}
+        initialValidationIndicator={selectedGroupAlerts[0]?.validationIndicator || null}
       />
 
       {/* Event Details Modal */}

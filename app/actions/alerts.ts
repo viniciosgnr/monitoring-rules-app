@@ -11,6 +11,10 @@ export async function updateAlertStatus(id: number, status: Status, severity?: s
     reviewedAt?: Date | null;
     reviewedBy?: string | null;
     severity?: string | null;
+    tier?: string | null;
+    focalPoint?: string | null;
+    validationIndicator?: string | null;
+    reportedBy?: string | null;
     comment?: string | null;
     eventId?: string | null;
     eventRef?: string | null;
@@ -28,6 +32,10 @@ export async function updateAlertStatus(id: number, status: Status, severity?: s
     updateData.reviewedBy = 'Jon Doe';
     updateData.reviewedAt = new Date();
     updateData.severity = null;
+    updateData.tier = null;
+    updateData.focalPoint = null;
+    updateData.validationIndicator = null;
+    updateData.reportedBy = null;
     updateData.eventId = null;
     updateData.eventRef = null;
     updateData.eventDescription = null;
@@ -44,17 +52,51 @@ export async function updateAlertStatus(id: number, status: Status, severity?: s
   revalidatePath('/alert-review');
 }
 
-export async function groupAlerts(alertIds: number[], eventId: string, eventDescription: string, severity?: string, eventRef?: string) {
+export interface ReleaseEventMetadata {
+  tier?: string;
+  focalPoint?: string;
+  validationIndicator?: 'VAL-0001' | 'VALNR-0002' | string;
+  reportedBy?: string;
+  eventRef?: string;
+}
+
+export async function groupAlerts(
+  alertIds: number[],
+  eventId: string,
+  eventDescription: string,
+  tierOrSeverity?: string,
+  eventRef?: string,
+  extra?: Omit<ReleaseEventMetadata, 'tier' | 'eventRef'>
+) {
   if (!alertIds || alertIds.length === 0) return;
-  const updateData: { eventId: string; eventDescription: string; severity?: string; eventRef?: string } = {
+  const updateData: {
+    eventId: string;
+    eventDescription: string;
+    severity?: string;
+    tier?: string;
+    eventRef?: string;
+    focalPoint?: string;
+    validationIndicator?: string;
+    reportedBy?: string;
+  } = {
     eventId,
     eventDescription,
   };
-  if (severity) {
-    updateData.severity = severity;
+  if (tierOrSeverity) {
+    updateData.tier = tierOrSeverity;
+    updateData.severity = tierOrSeverity;
   }
   if (eventRef) {
     updateData.eventRef = eventRef;
+  }
+  if (extra?.focalPoint) {
+    updateData.focalPoint = extra.focalPoint;
+  }
+  if (extra?.validationIndicator) {
+    updateData.validationIndicator = extra.validationIndicator;
+  }
+  if (extra?.reportedBy) {
+    updateData.reportedBy = extra.reportedBy;
   }
   await db.update(alerts)
     .set(updateData)

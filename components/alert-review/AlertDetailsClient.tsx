@@ -34,6 +34,9 @@ export interface AlertDetailData {
   status: Status;
   severity?: string | null;
   tier?: string | null;
+  focalPoint?: string | null;
+  validationIndicator?: string | null;
+  reportedBy?: string | null;
   eventId?: string | null;
   eventDescription?: string | null;
   comment?: string | null;
@@ -523,6 +526,10 @@ export default function AlertDetailsClient({
       reviewedAt: updatedDate,
       comment: fullComment,
       severity: null,
+      tier: null,
+      focalPoint: null,
+      validationIndicator: null,
+      reportedBy: null,
       eventId: null,
       eventRef: null,
       eventDescription: null,
@@ -672,12 +679,22 @@ export default function AlertDetailsClient({
                   </span>
                 </div>
 
-                {/* Severity Metadata (only shown when alert belongs to a group/event and is not rejected) */}
+                {/* Tier & Focal Point Metadata (only shown when alert belongs to a released event and is not rejected) */}
                 {currentAlert.status !== 'rejected' && currentAlert.eventId && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[#94A3B8] text-xs">Severity:</span>
-                    <SeverityBadge severity={currentAlert.severity || currentAlert.tier} />
-                  </div>
+                  <>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[#94A3B8] text-xs">Tier:</span>
+                      <SeverityBadge severity={currentAlert.tier || currentAlert.severity} />
+                    </div>
+                    {currentAlert.focalPoint && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[#94A3B8] text-xs">Focal Point:</span>
+                        <span className="text-white text-xs font-medium text-right">
+                          {currentAlert.focalPoint}
+                        </span>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 <div className="flex items-center justify-between gap-2">

@@ -15,6 +15,22 @@ const SEVERITY_CONFIG: Record<string, { label: string; badge: string }> = {
     label: 'High',
     badge: 'bg-[#FF5F64] text-black',
   },
+  'Tier 1': {
+    label: 'Tier 1',
+    badge: 'bg-[#FF5F64] text-black',
+  },
+  'Tier 2': {
+    label: 'Tier 2',
+    badge: 'bg-[#FFA332] text-black',
+  },
+  'Tier 3': {
+    label: 'Tier 3',
+    badge: 'bg-[#FACC15] text-black',
+  },
+  'Tier 4': {
+    label: 'Tier 4',
+    badge: 'bg-[#62DE3A] text-black',
+  },
 };
 
 export default function SeverityBadge({ severity }: { severity?: string | null }) {
@@ -22,8 +38,12 @@ export default function SeverityBadge({ severity }: { severity?: string | null }
     return <span className="text-[#64748B] text-xs font-mono">—</span>;
   }
 
-  // Normalize case (e.g., 'low', 'LOW', 'Low')
-  const key = severity.charAt(0).toUpperCase() + severity.slice(1).toLowerCase();
+  // Normalize case (e.g., 'low', 'LOW', 'Low', 'tier 1' -> 'Tier 1')
+  const trimmed = severity.trim();
+  const tierMatch = trimmed.match(/^tier\s*([1-4])$/i);
+  const key = tierMatch
+    ? `Tier ${tierMatch[1]}`
+    : trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
   const config = SEVERITY_CONFIG[key] || {
     label: severity,
     badge: 'bg-[#94A3B8] text-black',
