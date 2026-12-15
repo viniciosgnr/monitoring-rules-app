@@ -64,9 +64,9 @@ export async function groupAlerts(
   alertIds: number[],
   eventId: string,
   eventDescription: string,
-  tierOrSeverity?: string,
+  severity?: string,
   eventRef?: string,
-  extra?: Omit<ReleaseEventMetadata, 'tier' | 'eventRef'>
+  extra?: ReleaseEventMetadata
 ) {
   if (!alertIds || alertIds.length === 0) return;
   const updateData: {
@@ -82,9 +82,11 @@ export async function groupAlerts(
     eventId,
     eventDescription,
   };
-  if (tierOrSeverity) {
-    updateData.tier = tierOrSeverity;
-    updateData.severity = tierOrSeverity;
+  if (severity) {
+    updateData.severity = severity;
+  }
+  if (extra?.tier) {
+    updateData.tier = extra.tier;
   }
   if (eventRef) {
     updateData.eventRef = eventRef;

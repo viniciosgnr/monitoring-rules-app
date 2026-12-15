@@ -696,17 +696,21 @@ export default function AlertTable({
   const handleConfirmGrouping = async (
     generatedEventId: string,
     description: string,
-    tier: string,
+    severity: string,
     generatedEventRef?: string,
     extra?: {
+      tier: string;
+      tierLabel: string;
       focalPoint: string;
       focalPointEmail: string;
       validationIndicator: 'VAL-0001' | 'VALNR-0002';
       reportedBy: string;
+      lodRef: 'LOD 1';
     }
   ) => {
     const idsToGroup = Array.from(selectedAlertIds);
     const finalEventRef = generatedEventRef || currentGeneratedEventRef;
+    const savedTier = extra?.tierLabel || extra?.tier || null;
     setData(prev =>
       prev.map(r =>
         idsToGroup.includes(r.id)
@@ -715,8 +719,8 @@ export default function AlertTable({
               eventId: generatedEventId,
               eventRef: finalEventRef,
               eventDescription: description,
-              tier,
-              severity: tier,
+              severity,
+              tier: savedTier ?? r.tier ?? null,
               focalPoint: extra?.focalPoint ?? r.focalPoint ?? null,
               validationIndicator: extra?.validationIndicator ?? r.validationIndicator ?? 'VALNR-0002',
               reportedBy: extra?.reportedBy ?? r.reportedBy ?? null,
@@ -724,7 +728,12 @@ export default function AlertTable({
           : r
       )
     );
-    await groupAlerts(idsToGroup, generatedEventId, description, tier, finalEventRef, extra);
+    await groupAlerts(idsToGroup, generatedEventId, description, severity, finalEventRef, {
+      tier: savedTier ?? undefined,
+      focalPoint: extra?.focalPoint,
+      validationIndicator: extra?.validationIndicator,
+      reportedBy: extra?.reportedBy,
+    });
     setSelectedAlertIds(new Set());
   };
 

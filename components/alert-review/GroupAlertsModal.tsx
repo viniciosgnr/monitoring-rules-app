@@ -14,6 +14,8 @@ interface AlertRow {
   source?: string;
   timeseries?: string;
   eventRef?: string | null;
+  severity?: string | null;
+  tier?: string | null;
   focalPoint?: string | null;
   validationIndicator?: string | null;
   reportedBy?: string | null;
@@ -36,18 +38,14 @@ export const PLATFORM_USERS: PlatformUser[] = [
   { name: 'Jon Doe', email: 'jdoe@slb.com' },
 ];
 
-export const TIER_OPTIONS = ['Tier 1', 'Tier 2', 'Tier 3', 'Tier 4'] as const;
+export const SEVERITY_OPTIONS = ['Low', 'Medium', 'High'] as const;
 
-export interface ReleaseConfirmPayload {
-  eventId: string;
-  description: string;
-  tier: string;
-  focalPoint: string;
-  focalPointEmail: string;
-  validationIndicator: 'VAL-0001' | 'VALNR-0002';
-  reportedBy: string;
-  eventRef?: string;
-}
+export const TIER_OPTIONS = [
+  { label: 'Tier 1 - Critical', value: 'Tier 1' },
+  { label: 'Tier 2 - Degraded', value: 'Tier 2' },
+  { label: 'Tier 3 - Good', value: 'Tier 3' },
+  { label: 'Tier 4 - Good', value: 'Tier 4' },
+] as const;
 
 interface GroupAlertsModalProps {
   open: boolean;
@@ -58,13 +56,16 @@ interface GroupAlertsModalProps {
   onConfirm?: (
     eventId: string,
     description: string,
-    tier: string,
+    severity: string,
     eventRef?: string,
     extra?: {
+      tier: string;
+      tierLabel: string;
       focalPoint: string;
       focalPointEmail: string;
       validationIndicator: 'VAL-0001' | 'VALNR-0002';
       reportedBy: string;
+      lodRef: 'LOD 1';
     }
   ) => Promise<void>;
   mode?: 'create' | 'view';
@@ -90,20 +91,27 @@ export default function GroupAlertsModal({
   initialValidationIndicator,
 }: GroupAlertsModalProps) {
   const [description, setDescription] = useState('');
-  const [selectedTier, setSelectedTier] = useState<string>('Select');
+
+  // 1. Severity state (Low, Medium, High)
+  const [selectedSeverity, setSelectedSeverity] = useState<string>('Select');
+  const [severityMenuOpen, setSeverityMenuOpen] = useState(false);
+
+  // 2. Tier state (Tier 1 - Critical .. Tier 4 - Good)
+  const [selectedTierLabel, setSelectedTierLabel] = useState<string>('Select');
   const [tierMenuOpen, setTierMenuOpen] = useState(false);
 
-  // Focal Point searchable combobox state
+  // 3. Focal Point searchable combobox state
   const [selectedFocalUser, setSelectedFocalUser] = useState<PlatformUser | null>(null);
   const [focalQuery, setFocalQuery] = useState('');
   const [focalMenuOpen, setFocalMenuOpen] = useState(false);
 
-  // Event Validation Required checkbox (defaults to FALSE / unchecked -> VALNR-0002)
-  const [validationRequired, setValidationRequired] = useState(false);
+  // 4. Event Confirmation Required checkbox (defaults to FALSE / unchecked -> VALNR-0002)
+  const [confirmationRequired, setConfirmationRequired] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const severityDropdownRef = useRef<HTMLDivElement>(null);
   const tierDropdownRef = useRef<HTMLDivElement>(null);
   const focalDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -111,22 +119,37 @@ export default function GroupAlertsModal({
     if (open) {
       if (mode === 'view') {
         setDescription(initialDescription || '');
-        setSelectedTier(initialTier || initialSeverity || 'Tier 3');
-        const fpRaw = initialFocalPoint || selectedAlerts[0]?.focalPoint || '';
-        const matched = PLATFORM_USERS.find(
-          u => u.name.toLowerCase() === fpRaw.toLowerCase() || u.email.toLowerCase() === fpRaw.toLowerCase() || fpRaw.includes(u.email)
+        setSelectedSeverity(initialSeverity || selectedAlerts[0]?.severity || 'Medium');
+        const rawTier = initialTier || selectedAlerts[0]?.tier || '';
+        const matchedTier = TIER_OPTIONS.find(
+          t =>
+            t.label.toLowerCase() === rawTier.toLowerCase() ||
+            t.value.toLowerCase() === rawTier.toLowerCase()
         );
-        setSelectedFocalUser(matched || (fpRaw ? { name: fpRaw, email: '' } : null));
-        setFocalQuery(matched ? matched.name : fpRaw);
-        const valInd = initialValidationIndicator || selectedAlerts[0]?.validationIndicator || 'VALNR-0002';
-        setValidationRequired(valInd === 'VAL-0001');
+        setSelectedTierLabel(matchedTier ? matchedTier.label : rawTier || 'Tier 3 - Good');
+
+        const fpRaw = initialFocalPoint || selectedAlerts[0]?.focalPoint || '';
+        const matchedUser = PLATFORM_USERS.find(
+          u =>
+            u.name.toLowerCase() === fpRaw.toLowerCase() ||
+            u.email.toLowerCase() === fpRaw.toLowerCase() ||
+            fpRaw.includes(u.email)
+        );
+        setSelectedFocalUser(matchedUser || (fpRaw ? { name: fpRaw, email: '' } : null));
+        setFocalQuery(matchedUser ? matchedUser.name : fpRaw);
+
+        const valInd =
+          initialValidationIndicator || selectedAlerts[0]?.validationIndicator || 'VALNR-0002';
+        setConfirmationRequired(valInd === 'VAL-0001');
       } else {
         setDescription('');
-        setSelectedTier('Select');
+        setSelectedSeverity('Select');
+        setSelectedTierLabel('Select');
         setSelectedFocalUser(null);
         setFocalQuery('');
-        setValidationRequired(false); // Unchecked by default per data contract business rule
+        setConfirmationRequired(false); // Unchecked by default -> VALNR-0002
       }
+      setSeverityMenuOpen(false);
       setTierMenuOpen(false);
       setFocalMenuOpen(false);
       setError(null);
@@ -144,6 +167,9 @@ export default function GroupAlertsModal({
 
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
+      if (severityDropdownRef.current && !severityDropdownRef.current.contains(e.target as Node)) {
+        setSeverityMenuOpen(false);
+      }
       if (tierDropdownRef.current && !tierDropdownRef.current.contains(e.target as Node)) {
         setTierMenuOpen(false);
       }
@@ -151,11 +177,11 @@ export default function GroupAlertsModal({
         setFocalMenuOpen(false);
       }
     }
-    if (tierMenuOpen || focalMenuOpen) {
+    if (severityMenuOpen || tierMenuOpen || focalMenuOpen) {
       document.addEventListener('mousedown', handleOutsideClick);
     }
     return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [tierMenuOpen, focalMenuOpen]);
+  }, [severityMenuOpen, tierMenuOpen, focalMenuOpen]);
 
   const filteredUsers = useMemo(() => {
     const q = focalQuery.trim().toLowerCase();
@@ -168,7 +194,8 @@ export default function GroupAlertsModal({
   }, [focalQuery, selectedFocalUser]);
 
   const isFormValid =
-    selectedTier !== 'Select' &&
+    selectedSeverity !== 'Select' &&
+    selectedTierLabel !== 'Select' &&
     selectedFocalUser !== null &&
     description.trim().length > 0;
 
@@ -183,21 +210,26 @@ export default function GroupAlertsModal({
     setError(null);
     setLoading(true);
     try {
-      const validationIndicator: 'VAL-0001' | 'VALNR-0002' = validationRequired
+      const validationIndicator: 'VAL-0001' | 'VALNR-0002' = confirmationRequired
         ? 'VAL-0001'
         : 'VALNR-0002';
       const reportedBy = 'mrodrigues@slb.com';
+      const tierObj = TIER_OPTIONS.find(t => t.label === selectedTierLabel);
+      const suggestedTierLevel = tierObj ? tierObj.value : selectedTierLabel;
 
       await onConfirm(
         generatedEventId,
         description.trim(),
-        selectedTier,
+        selectedSeverity,
         generatedEventRef,
         {
+          tier: suggestedTierLevel,
+          tierLabel: selectedTierLabel,
           focalPoint: selectedFocalUser.name,
           focalPointEmail: selectedFocalUser.email,
           validationIndicator,
           reportedBy,
+          lodRef: 'LOD 1',
         }
       );
       onClose();
@@ -218,8 +250,8 @@ export default function GroupAlertsModal({
     <Dialog.Root open={open} onOpenChange={v => !v && handleClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/70 z-50 backdrop-blur-[1px] transition-opacity" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[920px] max-w-[95vw] max-h-[92vh] bg-[#1A1F2E] rounded-xl border border-[#2D3548] px-7 py-6 shadow-2xl select-none text-white outline-none font-sans overflow-visible flex flex-col">
-          {/* Header matching OptiSite (Image 4: Title + plain inline alert count, no divider line) */}
+        <Dialog.Content className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[940px] max-w-[95vw] max-h-[92vh] bg-[#1A1F2E] rounded-xl border border-[#2D3548] px-7 py-6 shadow-2xl select-none text-white outline-none font-sans overflow-visible flex flex-col">
+          {/* Header matching OptiSite (Title + plain inline alert count) */}
           <div className="flex items-center justify-between shrink-0 mb-5">
             <div className="flex items-baseline gap-2.5">
               <Dialog.Title className="text-[19px] font-bold text-white tracking-tight">
@@ -241,11 +273,11 @@ export default function GroupAlertsModal({
           </div>
 
           <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
-            {/* 2-Column Body (no vertical divider line, matching Image 4) */}
+            {/* 2-Column Body */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
               {/* Left Column (cols 1-7): Clean Selected Alerts Table */}
               <div className="lg:col-span-7">
-                <div className="overflow-x-auto max-h-[340px] overflow-y-auto custom-scrollbar pb-1">
+                <div className="overflow-x-auto max-h-[380px] overflow-y-auto custom-scrollbar pb-1">
                   <table className="w-full text-xs text-left border-collapse min-w-[480px]">
                     <thead>
                       <tr className="border-b border-[#94A3B8]/60 text-[#CBD5E1]">
@@ -277,7 +309,10 @@ export default function GroupAlertsModal({
                           >
                             {alert.timeseries || '—'}
                           </td>
-                          <td className="py-3 pl-3 font-semibold text-white text-xs max-w-[130px] truncate" title={alert.ruleName}>
+                          <td
+                            className="py-3 pl-3 font-semibold text-white text-xs max-w-[130px] truncate"
+                            title={alert.ruleName}
+                          >
                             {alert.ruleName}
                           </td>
                         </tr>
@@ -288,7 +323,7 @@ export default function GroupAlertsModal({
               </div>
 
               {/* Right Column (cols 8-12): OptiSite Form Controls */}
-              <div className="lg:col-span-5 space-y-4">
+              <div className="lg:col-span-5 space-y-3.5">
                 {mode === 'view' && selectedAlerts[0]?.eventRef && (
                   <div className="flex items-center justify-between text-xs pb-1">
                     <span className="text-[#94A3B8]">Event Ref.</span>
@@ -299,14 +334,14 @@ export default function GroupAlertsModal({
                   </div>
                 )}
 
-                {/* 1. Tier Dropdown (suggestedTierLevel: Tier 1 to Tier 4) */}
-                <div className="space-y-1.5" ref={tierDropdownRef}>
+                {/* 1. Severity Dropdown (Low, Medium, High) */}
+                <div className="space-y-1.5" ref={severityDropdownRef}>
                   <div className="flex items-center gap-1.5">
                     <label className="text-xs font-medium text-[#CBD5E1]">
-                      Tier
+                      Severity <span className="text-[#EF4444]">*</span>
                     </label>
                     <span
-                      title="Suggested Tier Level (Tier 1 to Tier 4) assigned to the created event in Event Manager."
+                      title="Operational severity classification of the grouped alert(s)."
                       className="text-[#CBD5E1] hover:text-white cursor-help inline-flex items-center"
                     >
                       <Info size={14} />
@@ -317,7 +352,9 @@ export default function GroupAlertsModal({
                     <div className="py-1">
                       <SeverityBadge
                         severity={
-                          selectedTier && selectedTier !== 'Select' ? selectedTier : 'Tier 3'
+                          selectedSeverity && selectedSeverity !== 'Select'
+                            ? selectedSeverity
+                            : 'Medium'
                         }
                       />
                     </div>
@@ -327,41 +364,49 @@ export default function GroupAlertsModal({
                         type="button"
                         disabled={loading}
                         onClick={() => {
-                          setTierMenuOpen(prev => !prev);
+                          setSeverityMenuOpen(prev => !prev);
+                          setTierMenuOpen(false);
                           setFocalMenuOpen(false);
                         }}
-                        className={`w-full bg-[#0E121B] border rounded-lg px-3.5 py-2.5 text-sm text-left flex items-center justify-between transition-colors cursor-pointer ${
-                          tierMenuOpen
+                        className={`w-full bg-[#0E121B] border rounded-lg px-3.5 py-2 text-[13px] text-left flex items-center justify-between transition-colors cursor-pointer ${
+                          severityMenuOpen
                             ? 'border-[#3B82F6]'
                             : 'border-[#3A4358] hover:border-[#566380]'
                         }`}
                       >
-                        <span className={selectedTier === 'Select' ? 'text-[#E2E8F0]' : 'text-white font-medium'}>
-                          {selectedTier}
+                        <span
+                          className={
+                            selectedSeverity === 'Select'
+                              ? 'text-[#E2E8F0]'
+                              : 'text-white font-medium'
+                          }
+                        >
+                          {selectedSeverity}
                         </span>
-                        {/* Solid downward triangle matching Image 4 */}
                         <svg
                           width="10"
                           height="6"
                           viewBox="0 0 10 6"
                           fill="none"
-                          className={`text-[#CBD5E1] transition-transform ${tierMenuOpen ? 'rotate-180' : ''}`}
+                          className={`text-[#CBD5E1] transition-transform ${
+                            severityMenuOpen ? 'rotate-180' : ''
+                          }`}
                         >
                           <path d="M0 0L5 6L10 0H0Z" fill="currentColor" />
                         </svg>
                       </button>
 
-                      {tierMenuOpen && (
+                      {severityMenuOpen && (
                         <div className="absolute left-0 right-0 mt-1 bg-[#222738] border border-[#384158] rounded-lg shadow-2xl py-1 z-[80]">
-                          {TIER_OPTIONS.map(tierOpt => {
-                            const isSelected = selectedTier === tierOpt;
+                          {SEVERITY_OPTIONS.map(sevOpt => {
+                            const isSelected = selectedSeverity === sevOpt;
                             return (
                               <button
-                                key={tierOpt}
+                                key={sevOpt}
                                 type="button"
                                 onClick={() => {
-                                  setSelectedTier(tierOpt);
-                                  setTierMenuOpen(false);
+                                  setSelectedSeverity(sevOpt);
+                                  setSeverityMenuOpen(false);
                                 }}
                                 className={`w-full text-left px-3.5 py-2 text-xs transition-colors flex items-center justify-between cursor-pointer ${
                                   isSelected
@@ -369,7 +414,7 @@ export default function GroupAlertsModal({
                                     : 'text-[#E2E8F0] hover:bg-[#2C3349]'
                                 }`}
                               >
-                                <span>{tierOpt}</span>
+                                <span>{sevOpt}</span>
                                 {isSelected && <Check size={13} className="text-[#60A5FA]" />}
                               </button>
                             );
@@ -380,9 +425,94 @@ export default function GroupAlertsModal({
                   )}
                 </div>
 
-                {/* 2. Focal Point * Searchable User Dropdown (matching Image 3) */}
+                {/* 2. Tier Dropdown (suggestedTierLevel: Tier 1 - Critical .. Tier 4 - Good) */}
+                <div className="space-y-1.5" ref={tierDropdownRef}>
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-xs font-medium text-[#CBD5E1]">
+                      Tier <span className="text-[#EF4444]">*</span>
+                    </label>
+                    <span
+                      title="Suggested Tier Level (Tier 1 to Tier 4) sent as suggestedTierLevel to Event Manager."
+                      className="text-[#CBD5E1] hover:text-white cursor-help inline-flex items-center"
+                    >
+                      <Info size={14} />
+                    </span>
+                  </div>
+
+                  {mode === 'view' ? (
+                    <div className="text-xs text-white font-medium py-1">
+                      {selectedTierLabel}
+                    </div>
+                  ) : (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => {
+                          setTierMenuOpen(prev => !prev);
+                          setSeverityMenuOpen(false);
+                          setFocalMenuOpen(false);
+                        }}
+                        className={`w-full bg-[#0E121B] border rounded-lg px-3.5 py-2 text-[13px] text-left flex items-center justify-between transition-colors cursor-pointer ${
+                          tierMenuOpen
+                            ? 'border-[#3B82F6]'
+                            : 'border-[#3A4358] hover:border-[#566380]'
+                        }`}
+                      >
+                        <span
+                          className={
+                            selectedTierLabel === 'Select'
+                              ? 'text-[#E2E8F0]'
+                              : 'text-white font-medium'
+                          }
+                        >
+                          {selectedTierLabel}
+                        </span>
+                        <svg
+                          width="10"
+                          height="6"
+                          viewBox="0 0 10 6"
+                          fill="none"
+                          className={`text-[#CBD5E1] transition-transform ${
+                            tierMenuOpen ? 'rotate-180' : ''
+                          }`}
+                        >
+                          <path d="M0 0L5 6L10 0H0Z" fill="currentColor" />
+                        </svg>
+                      </button>
+
+                      {tierMenuOpen && (
+                        <div className="absolute left-0 right-0 mt-1 bg-[#222738] border border-[#384158] rounded-lg shadow-2xl py-1 z-[80]">
+                          {TIER_OPTIONS.map(tierOpt => {
+                            const isSelected = selectedTierLabel === tierOpt.label;
+                            return (
+                              <button
+                                key={tierOpt.value}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedTierLabel(tierOpt.label);
+                                  setTierMenuOpen(false);
+                                }}
+                                className={`w-full text-left px-3.5 py-2 text-xs transition-colors flex items-center justify-between cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-[#3B82F6]/20 text-white font-semibold'
+                                    : 'text-[#E2E8F0] hover:bg-[#2C3349]'
+                                }`}
+                              >
+                                <span>{tierOpt.label}</span>
+                                {isSelected && <Check size={13} className="text-[#60A5FA]" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. Focal Point * Searchable User Dropdown */}
                 <div className="space-y-1.5" ref={focalDropdownRef}>
-                  <label className="text-xs font-semibold text-[#E2E8F0] block">
+                  <label className="text-xs font-medium text-[#CBD5E1] block">
                     Focal Point <span className="text-[#EF4444]">*</span>
                   </label>
 
@@ -392,7 +522,9 @@ export default function GroupAlertsModal({
                         <div>
                           <div>{selectedFocalUser.name}</div>
                           {selectedFocalUser.email && (
-                            <div className="text-[#94A3B8] text-[11px]">{selectedFocalUser.email}</div>
+                            <div className="text-[#94A3B8] text-[11px]">
+                              {selectedFocalUser.email}
+                            </div>
                           )}
                         </div>
                       ) : (
@@ -408,6 +540,7 @@ export default function GroupAlertsModal({
                         placeholder="Select or search user..."
                         onFocus={() => {
                           setFocalMenuOpen(true);
+                          setSeverityMenuOpen(false);
                           setTierMenuOpen(false);
                         }}
                         onChange={e => {
@@ -444,9 +577,7 @@ export default function GroupAlertsModal({
                                     setFocalMenuOpen(false);
                                   }}
                                   className={`w-full text-left px-3.5 py-1.5 transition-colors cursor-pointer block ${
-                                    isSelected
-                                      ? 'bg-[#3B82F6]/20'
-                                      : 'hover:bg-[#2D344A]'
+                                    isSelected ? 'bg-[#3B82F6]/20' : 'hover:bg-[#2D344A]'
                                   }`}
                                 >
                                   <div className="text-[13px] font-semibold text-white leading-tight">
@@ -465,10 +596,10 @@ export default function GroupAlertsModal({
                   )}
                 </div>
 
-                {/* 3. Event Description */}
+                {/* 4. Event Description */}
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-[#CBD5E1] block">
-                    Event Description
+                    Event Description <span className="text-[#EF4444]">*</span>
                   </label>
                   {mode === 'view' ? (
                     <div className="text-xs text-[#E2E8F0] leading-relaxed py-1 whitespace-pre-wrap">
@@ -482,38 +613,38 @@ export default function GroupAlertsModal({
                         if (error) setError(null);
                       }}
                       disabled={loading}
-                      rows={4}
+                      rows={3}
                       placeholder="Provide a detailed description or root cause justification for grouping these validated alerts..."
-                      className="w-full bg-[#0E121B] border border-[#3A4358] hover:border-[#566380] focus:border-[#3B82F6] rounded-lg p-3.5 text-[13px] text-white placeholder-[#94A3B8] outline-none transition-colors resize-y min-h-[96px]"
+                      className="w-full bg-[#0E121B] border border-[#3A4358] hover:border-[#566380] focus:border-[#3B82F6] rounded-lg p-3 text-[13px] text-white placeholder-[#94A3B8] outline-none transition-colors resize-y min-h-[82px]"
                     />
                   )}
                 </div>
 
-                {/* 4. Event Validation Required Checkbox (unchecked by default -> VALNR-0002) */}
+                {/* 5. Event Confirmation Required Checkbox (unchecked by default -> VALNR-0002) */}
                 <div className="pt-0.5">
                   {mode === 'view' ? (
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-[#94A3B8]">Event Validation:</span>
+                      <span className="text-[#94A3B8]">Event Confirmation:</span>
                       <span className="text-white font-medium">
-                        {validationRequired
-                          ? 'Validation required (VAL-0001)'
-                          : 'Validation not required (VALNR-0002)'}
+                        {confirmationRequired
+                          ? 'Confirmation required (VAL-0001)'
+                          : 'Confirmation not required (VALNR-0002)'}
                       </span>
                     </div>
                   ) : (
                     <label className="inline-flex items-center gap-2.5 cursor-pointer group">
                       <input
                         type="checkbox"
-                        checked={validationRequired}
+                        checked={confirmationRequired}
                         disabled={loading}
-                        onChange={e => setValidationRequired(e.target.checked)}
+                        onChange={e => setConfirmationRequired(e.target.checked)}
                         className="w-4 h-4 rounded border border-[#566380] bg-[#0E121B] accent-[#2563EB] cursor-pointer"
                       />
                       <span className="text-xs font-medium text-[#E2E8F0] group-hover:text-white transition-colors">
-                        Event Validation Required
+                        Event Confirmation Required
                       </span>
                       <span
-                        title="Checked (VAL-0001): Event requires validation in Event Manager. Unchecked (VALNR-0002): Event is created directly as validated."
+                        title="Checked (VAL-0001): Event enters Event Manager requiring confirmation. Unchecked (VALNR-0002): Event is created directly without requiring confirmation."
                         className="text-[#94A3B8] hover:text-white inline-flex items-center"
                       >
                         <Info size={13} />
@@ -522,13 +653,11 @@ export default function GroupAlertsModal({
                   )}
                 </div>
 
-                {error && (
-                  <span className="text-[11px] text-red-400 block">{error}</span>
-                )}
+                {error && <span className="text-[11px] text-red-400 block">{error}</span>}
               </div>
             </div>
 
-            {/* Footer Buttons matching OptiSite (Image 4: no top divider line, outlined dark Cancel + muted/blue Release pill) */}
+            {/* Footer Buttons */}
             <div className="flex items-center justify-end gap-3 pt-6 shrink-0">
               {mode === 'view' ? (
                 <button

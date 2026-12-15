@@ -679,22 +679,12 @@ export default function AlertDetailsClient({
                   </span>
                 </div>
 
-                {/* Tier & Focal Point Metadata (only shown when alert belongs to a released event and is not rejected) */}
+                {/* Severity Metadata (only shown when alert belongs to a group/event and is not rejected) */}
                 {currentAlert.status !== 'rejected' && currentAlert.eventId && (
-                  <>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[#94A3B8] text-xs">Tier:</span>
-                      <SeverityBadge severity={currentAlert.tier || currentAlert.severity} />
-                    </div>
-                    {currentAlert.focalPoint && (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[#94A3B8] text-xs">Focal Point:</span>
-                        <span className="text-white text-xs font-medium text-right">
-                          {currentAlert.focalPoint}
-                        </span>
-                      </div>
-                    )}
-                  </>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[#94A3B8] text-xs">Severity:</span>
+                    <SeverityBadge severity={currentAlert.severity} />
+                  </div>
                 )}
 
                 <div className="flex items-center justify-between gap-2">
