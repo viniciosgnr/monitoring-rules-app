@@ -50,6 +50,7 @@ export const alerts = pgTable('alerts', {
   focalPoint:  text('focal_point'),
   validationIndicator: text('validation_indicator'),
   reportedBy:  text('reported_by'),
+  mainAsset:   text('main_asset'),
   eventId:     text('event_id'),
   eventDescription: text('event_description'),
   comment:     text('comment'),

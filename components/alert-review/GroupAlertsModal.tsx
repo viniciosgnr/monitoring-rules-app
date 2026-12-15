@@ -19,6 +19,7 @@ interface AlertRow {
   focalPoint?: string | null;
   validationIndicator?: string | null;
   reportedBy?: string | null;
+  mainAsset?: string | null;
   [key: string]: unknown;
 }
 
@@ -59,21 +60,22 @@ interface GroupAlertsModalProps {
     severity: string,
     eventRef?: string,
     extra?: {
+      mainAsset: string;
       tier: string;
       tierLabel: string;
       focalPoint: string;
       focalPointEmail: string;
-      validationIndicator: 'VAL-0001' | 'VALNR-0002';
+      validationIndicator: 'VALNR-0002';
       reportedBy: string;
       lodRef: 'LOD 1';
     }
   ) => Promise<void>;
   mode?: 'create' | 'view';
+  initialMainAsset?: string | null;
   initialSeverity?: string;
   initialTier?: string;
   initialDescription?: string;
   initialFocalPoint?: string | null;
-  initialValidationIndicator?: string | null;
 }
 
 export default function GroupAlertsModal({
@@ -84,33 +86,41 @@ export default function GroupAlertsModal({
   generatedEventRef,
   onConfirm,
   mode = 'create',
+  initialMainAsset,
   initialSeverity,
   initialTier,
   initialDescription,
   initialFocalPoint,
-  initialValidationIndicator,
 }: GroupAlertsModalProps) {
-  const [description, setDescription] = useState('');
+  const distinctAssets = useMemo(
+    () => Array.from(new Set(selectedAlerts.map(a => a.equipmentCode).filter(Boolean))),
+    [selectedAlerts]
+  );
 
-  // 1. Severity state (Low, Medium, High)
+  // 1. Main Asset state (preselected when all selected alerts share 1 asset; 'Select' when >1 assets)
+  const [selectedMainAsset, setSelectedMainAsset] = useState<string>('Select');
+  const [mainAssetMenuOpen, setMainAssetMenuOpen] = useState(false);
+
+  // 2. Severity state (Low, Medium, High)
   const [selectedSeverity, setSelectedSeverity] = useState<string>('Select');
   const [severityMenuOpen, setSeverityMenuOpen] = useState(false);
 
-  // 2. Tier state (Tier 1 - Critical .. Tier 4 - Good)
+  // 3. Tier state (Tier 1 - Critical .. Tier 4 - Good)
   const [selectedTierLabel, setSelectedTierLabel] = useState<string>('Select');
   const [tierMenuOpen, setTierMenuOpen] = useState(false);
 
-  // 3. Focal Point searchable combobox state
+  // 4. Focal Point searchable combobox state
   const [selectedFocalUser, setSelectedFocalUser] = useState<PlatformUser | null>(null);
   const [focalQuery, setFocalQuery] = useState('');
   const [focalMenuOpen, setFocalMenuOpen] = useState(false);
 
-  // 4. Event Confirmation Required checkbox (defaults to FALSE / unchecked -> VALNR-0002)
-  const [confirmationRequired, setConfirmationRequired] = useState(false);
+  // 5. Event Description
+  const [description, setDescription] = useState('');
 
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const mainAssetDropdownRef = useRef<HTMLDivElement>(null);
   const severityDropdownRef = useRef<HTMLDivElement>(null);
   const tierDropdownRef = useRef<HTMLDivElement>(null);
   const focalDropdownRef = useRef<HTMLDivElement>(null);
@@ -118,6 +128,12 @@ export default function GroupAlertsModal({
   useEffect(() => {
     if (open) {
       if (mode === 'view') {
+        const viewAsset =
+          initialMainAsset ||
+          selectedAlerts[0]?.mainAsset ||
+          selectedAlerts[0]?.equipmentCode ||
+          '—';
+        setSelectedMainAsset(viewAsset);
         setDescription(initialDescription || '');
         setSelectedSeverity(initialSeverity || selectedAlerts[0]?.severity || 'Medium');
         const rawTier = initialTier || selectedAlerts[0]?.tier || '';
@@ -137,18 +153,15 @@ export default function GroupAlertsModal({
         );
         setSelectedFocalUser(matchedUser || (fpRaw ? { name: fpRaw, email: '' } : null));
         setFocalQuery(matchedUser ? matchedUser.name : fpRaw);
-
-        const valInd =
-          initialValidationIndicator || selectedAlerts[0]?.validationIndicator || 'VALNR-0002';
-        setConfirmationRequired(valInd === 'VAL-0001');
       } else {
+        setSelectedMainAsset(distinctAssets.length === 1 ? distinctAssets[0] : 'Select');
         setDescription('');
         setSelectedSeverity('Select');
         setSelectedTierLabel('Select');
         setSelectedFocalUser(null);
         setFocalQuery('');
-        setConfirmationRequired(false); // Unchecked by default -> VALNR-0002
       }
+      setMainAssetMenuOpen(false);
       setSeverityMenuOpen(false);
       setTierMenuOpen(false);
       setFocalMenuOpen(false);
@@ -157,16 +170,23 @@ export default function GroupAlertsModal({
   }, [
     open,
     mode,
+    distinctAssets,
+    initialMainAsset,
     initialSeverity,
     initialTier,
     initialDescription,
     initialFocalPoint,
-    initialValidationIndicator,
     selectedAlerts,
   ]);
 
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
+      if (
+        mainAssetDropdownRef.current &&
+        !mainAssetDropdownRef.current.contains(e.target as Node)
+      ) {
+        setMainAssetMenuOpen(false);
+      }
       if (severityDropdownRef.current && !severityDropdownRef.current.contains(e.target as Node)) {
         setSeverityMenuOpen(false);
       }
@@ -177,11 +197,11 @@ export default function GroupAlertsModal({
         setFocalMenuOpen(false);
       }
     }
-    if (severityMenuOpen || tierMenuOpen || focalMenuOpen) {
+    if (mainAssetMenuOpen || severityMenuOpen || tierMenuOpen || focalMenuOpen) {
       document.addEventListener('mousedown', handleOutsideClick);
     }
     return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [severityMenuOpen, tierMenuOpen, focalMenuOpen]);
+  }, [mainAssetMenuOpen, severityMenuOpen, tierMenuOpen, focalMenuOpen]);
 
   const filteredUsers = useMemo(() => {
     const q = focalQuery.trim().toLowerCase();
@@ -194,6 +214,8 @@ export default function GroupAlertsModal({
   }, [focalQuery, selectedFocalUser]);
 
   const isFormValid =
+    selectedMainAsset !== 'Select' &&
+    Boolean(selectedMainAsset) &&
     selectedSeverity !== 'Select' &&
     selectedTierLabel !== 'Select' &&
     selectedFocalUser !== null &&
@@ -210,9 +232,6 @@ export default function GroupAlertsModal({
     setError(null);
     setLoading(true);
     try {
-      const validationIndicator: 'VAL-0001' | 'VALNR-0002' = confirmationRequired
-        ? 'VAL-0001'
-        : 'VALNR-0002';
       const reportedBy = 'mrodrigues@slb.com';
       const tierObj = TIER_OPTIONS.find(t => t.label === selectedTierLabel);
       const suggestedTierLevel = tierObj ? tierObj.value : selectedTierLabel;
@@ -223,11 +242,12 @@ export default function GroupAlertsModal({
         selectedSeverity,
         generatedEventRef,
         {
+          mainAsset: selectedMainAsset,
           tier: suggestedTierLevel,
           tierLabel: selectedTierLabel,
           focalPoint: selectedFocalUser.name,
           focalPointEmail: selectedFocalUser.email,
-          validationIndicator,
+          validationIndicator: 'VALNR-0002',
           reportedBy,
           lodRef: 'LOD 1',
         }
@@ -334,7 +354,93 @@ export default function GroupAlertsModal({
                   </div>
                 )}
 
-                {/* 1. Severity Dropdown (Low, Medium, High) */}
+                {/* 1. Main Asset Dropdown (lists distinct assets of the selected alert group) */}
+                <div className="space-y-1.5" ref={mainAssetDropdownRef}>
+                  <div className="flex items-center gap-1.5">
+                    <label className="text-xs font-medium text-[#CBD5E1]">
+                      Main Asset <span className="text-[#EF4444]">*</span>
+                    </label>
+                    <span
+                      title="Primary asset (context.assetRef) associated with the created event among the selected alerts."
+                      className="text-[#CBD5E1] hover:text-white cursor-help inline-flex items-center"
+                    >
+                      <Info size={14} />
+                    </span>
+                  </div>
+
+                  {mode === 'view' ? (
+                    <div className="text-xs font-mono text-white font-semibold py-1">
+                      {selectedMainAsset}
+                    </div>
+                  ) : (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        disabled={loading}
+                        onClick={() => {
+                          setMainAssetMenuOpen(prev => !prev);
+                          setSeverityMenuOpen(false);
+                          setTierMenuOpen(false);
+                          setFocalMenuOpen(false);
+                        }}
+                        className={`w-full bg-[#0E121B] border rounded-lg px-3.5 py-2 text-[13px] text-left flex items-center justify-between transition-colors cursor-pointer ${
+                          mainAssetMenuOpen
+                            ? 'border-[#3B82F6]'
+                            : 'border-[#3A4358] hover:border-[#566380]'
+                        }`}
+                      >
+                        <span
+                          className={
+                            selectedMainAsset === 'Select'
+                              ? 'text-[#E2E8F0]'
+                              : 'text-white font-mono font-medium'
+                          }
+                        >
+                          {selectedMainAsset}
+                        </span>
+                        <svg
+                          width="10"
+                          height="6"
+                          viewBox="0 0 10 6"
+                          fill="none"
+                          className={`text-[#CBD5E1] transition-transform ${
+                            mainAssetMenuOpen ? 'rotate-180' : ''
+                          }`}
+                        >
+                          <path d="M0 0L5 6L10 0H0Z" fill="currentColor" />
+                        </svg>
+                      </button>
+
+                      {mainAssetMenuOpen && (
+                        <div className="absolute left-0 right-0 mt-1 bg-[#222738] border border-[#384158] rounded-lg shadow-2xl py-1 z-[80] max-h-48 overflow-y-auto custom-scrollbar">
+                          {distinctAssets.map(assetCode => {
+                            const isSelected = selectedMainAsset === assetCode;
+                            return (
+                              <button
+                                key={assetCode}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedMainAsset(assetCode);
+                                  setMainAssetMenuOpen(false);
+                                }}
+                                className={`w-full text-left px-3.5 py-2 text-xs font-mono transition-colors flex items-center justify-between cursor-pointer ${
+                                  isSelected
+                                    ? 'bg-[#3B82F6]/20 text-white font-semibold'
+                                    : 'text-[#E2E8F0] hover:bg-[#2C3349]'
+                                }`}
+                              >
+                                <span>{assetCode}</span>
+                                {isSelected && <Check size={13} className="text-[#60A5FA]" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Severity Dropdown (Low, Medium, High) */}
                 <div className="space-y-1.5" ref={severityDropdownRef}>
                   <div className="flex items-center gap-1.5">
                     <label className="text-xs font-medium text-[#CBD5E1]">
@@ -365,6 +471,7 @@ export default function GroupAlertsModal({
                         disabled={loading}
                         onClick={() => {
                           setSeverityMenuOpen(prev => !prev);
+                          setMainAssetMenuOpen(false);
                           setTierMenuOpen(false);
                           setFocalMenuOpen(false);
                         }}
@@ -425,7 +532,7 @@ export default function GroupAlertsModal({
                   )}
                 </div>
 
-                {/* 2. Tier Dropdown (suggestedTierLevel: Tier 1 - Critical .. Tier 4 - Good) */}
+                {/* 3. Tier Dropdown (suggestedTierLevel: Tier 1 - Critical .. Tier 4 - Good) */}
                 <div className="space-y-1.5" ref={tierDropdownRef}>
                   <div className="flex items-center gap-1.5">
                     <label className="text-xs font-medium text-[#CBD5E1]">
@@ -450,6 +557,7 @@ export default function GroupAlertsModal({
                         disabled={loading}
                         onClick={() => {
                           setTierMenuOpen(prev => !prev);
+                          setMainAssetMenuOpen(false);
                           setSeverityMenuOpen(false);
                           setFocalMenuOpen(false);
                         }}
@@ -510,7 +618,7 @@ export default function GroupAlertsModal({
                   )}
                 </div>
 
-                {/* 3. Focal Point * Searchable User Dropdown */}
+                {/* 4. Focal Point * Searchable User Dropdown */}
                 <div className="space-y-1.5" ref={focalDropdownRef}>
                   <label className="text-xs font-medium text-[#CBD5E1] block">
                     Focal Point <span className="text-[#EF4444]">*</span>
@@ -540,6 +648,7 @@ export default function GroupAlertsModal({
                         placeholder="Select or search user..."
                         onFocus={() => {
                           setFocalMenuOpen(true);
+                          setMainAssetMenuOpen(false);
                           setSeverityMenuOpen(false);
                           setTierMenuOpen(false);
                         }}
@@ -596,7 +705,7 @@ export default function GroupAlertsModal({
                   )}
                 </div>
 
-                {/* 4. Event Description */}
+                {/* 5. Event Description */}
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-[#CBD5E1] block">
                     Event Description <span className="text-[#EF4444]">*</span>
@@ -617,39 +726,6 @@ export default function GroupAlertsModal({
                       placeholder="Provide a detailed description or root cause justification for grouping these validated alerts..."
                       className="w-full bg-[#0E121B] border border-[#3A4358] hover:border-[#566380] focus:border-[#3B82F6] rounded-lg p-3 text-[13px] text-white placeholder-[#94A3B8] outline-none transition-colors resize-y min-h-[82px]"
                     />
-                  )}
-                </div>
-
-                {/* 5. Event Confirmation Required Checkbox (unchecked by default -> VALNR-0002) */}
-                <div className="pt-0.5">
-                  {mode === 'view' ? (
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[#94A3B8]">Event Confirmation:</span>
-                      <span className="text-white font-medium">
-                        {confirmationRequired
-                          ? 'Confirmation required (VAL-0001)'
-                          : 'Confirmation not required (VALNR-0002)'}
-                      </span>
-                    </div>
-                  ) : (
-                    <label className="inline-flex items-center gap-2.5 cursor-pointer group">
-                      <input
-                        type="checkbox"
-                        checked={confirmationRequired}
-                        disabled={loading}
-                        onChange={e => setConfirmationRequired(e.target.checked)}
-                        className="w-4 h-4 rounded border border-[#566380] bg-[#0E121B] accent-[#2563EB] cursor-pointer"
-                      />
-                      <span className="text-xs font-medium text-[#E2E8F0] group-hover:text-white transition-colors">
-                        Event Confirmation Required
-                      </span>
-                      <span
-                        title="Checked (VAL-0001): Event enters Event Manager requiring confirmation. Unchecked (VALNR-0002): Event is created directly without requiring confirmation."
-                        className="text-[#94A3B8] hover:text-white inline-flex items-center"
-                      >
-                        <Info size={13} />
-                      </span>
-                    </label>
                   )}
                 </div>
 

@@ -38,6 +38,7 @@ interface AlertRow {
   focalPoint?: string | null;
   validationIndicator?: string | null;
   reportedBy?: string | null;
+  mainAsset?: string | null;
   eventId?: string | null;
   eventDescription?: string | null;
   comment?: string | null;
@@ -699,11 +700,12 @@ export default function AlertTable({
     severity: string,
     generatedEventRef?: string,
     extra?: {
+      mainAsset: string;
       tier: string;
       tierLabel: string;
       focalPoint: string;
       focalPointEmail: string;
-      validationIndicator: 'VAL-0001' | 'VALNR-0002';
+      validationIndicator: 'VALNR-0002';
       reportedBy: string;
       lodRef: 'LOD 1';
     }
@@ -720,18 +722,20 @@ export default function AlertTable({
               eventRef: finalEventRef,
               eventDescription: description,
               severity,
+              mainAsset: extra?.mainAsset ?? r.mainAsset ?? r.equipmentCode ?? null,
               tier: savedTier ?? r.tier ?? null,
               focalPoint: extra?.focalPoint ?? r.focalPoint ?? null,
-              validationIndicator: extra?.validationIndicator ?? r.validationIndicator ?? 'VALNR-0002',
+              validationIndicator: extra?.validationIndicator ?? 'VALNR-0002',
               reportedBy: extra?.reportedBy ?? r.reportedBy ?? null,
             }
           : r
       )
     );
     await groupAlerts(idsToGroup, generatedEventId, description, severity, finalEventRef, {
+      mainAsset: extra?.mainAsset,
       tier: savedTier ?? undefined,
       focalPoint: extra?.focalPoint,
-      validationIndicator: extra?.validationIndicator,
+      validationIndicator: extra?.validationIndicator ?? 'VALNR-0002',
       reportedBy: extra?.reportedBy,
     });
     setSelectedAlertIds(new Set());
@@ -1285,11 +1289,11 @@ export default function AlertTable({
         selectedAlerts={selectedGroupAlerts}
         generatedEventId={selectedGroupEventId || ''}
         mode="view"
+        initialMainAsset={selectedGroupAlerts[0]?.mainAsset || selectedGroupAlerts[0]?.equipmentCode || null}
         initialTier={selectedGroupAlerts[0]?.tier || selectedGroupAlerts[0]?.severity || ''}
         initialSeverity={selectedGroupAlerts[0]?.severity || selectedGroupAlerts[0]?.tier || ''}
         initialDescription={selectedGroupAlerts[0]?.eventDescription || ''}
         initialFocalPoint={selectedGroupAlerts[0]?.focalPoint || null}
-        initialValidationIndicator={selectedGroupAlerts[0]?.validationIndicator || null}
       />
 
       {/* Event Details Modal */}

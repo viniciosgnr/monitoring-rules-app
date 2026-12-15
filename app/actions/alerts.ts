@@ -15,6 +15,7 @@ export async function updateAlertStatus(id: number, status: Status, severity?: s
     focalPoint?: string | null;
     validationIndicator?: string | null;
     reportedBy?: string | null;
+    mainAsset?: string | null;
     comment?: string | null;
     eventId?: string | null;
     eventRef?: string | null;
@@ -36,6 +37,7 @@ export async function updateAlertStatus(id: number, status: Status, severity?: s
     updateData.focalPoint = null;
     updateData.validationIndicator = null;
     updateData.reportedBy = null;
+    updateData.mainAsset = null;
     updateData.eventId = null;
     updateData.eventRef = null;
     updateData.eventDescription = null;
@@ -58,6 +60,7 @@ export interface ReleaseEventMetadata {
   validationIndicator?: 'VAL-0001' | 'VALNR-0002' | string;
   reportedBy?: string;
   eventRef?: string;
+  mainAsset?: string;
 }
 
 export async function groupAlerts(
@@ -78,6 +81,7 @@ export async function groupAlerts(
     focalPoint?: string;
     validationIndicator?: string;
     reportedBy?: string;
+    mainAsset?: string;
   } = {
     eventId,
     eventDescription,
@@ -99,6 +103,9 @@ export async function groupAlerts(
   }
   if (extra?.reportedBy) {
     updateData.reportedBy = extra.reportedBy;
+  }
+  if (extra?.mainAsset) {
+    updateData.mainAsset = extra.mainAsset;
   }
   await db.update(alerts)
     .set(updateData)
